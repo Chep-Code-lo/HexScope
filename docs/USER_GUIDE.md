@@ -8,6 +8,8 @@ Trong Hex Viewer, nhập Ctrl+G rồi `0x40` hoặc `64` để tới byte thứ 
 
 Ctrl+F đặt focus vào tìm kiếm của bảng đang xem nếu có. Trong Hex, chọn ASCII hoặc hex, nhập mẫu rồi Enter. Dùng F3 và Shift+F3 để di chuyển. Bảng hiển thị theo trang áp dụng bộ lọc trên các hàng đã tải. Với Strings, đặt bộ lọc và encoding trước khi chạy để tìm trong dữ liệu gốc.
 
+Strings kiểm tra UTF-16 LE và BE ở cả offset chẵn lẫn lẻ trong chế độ đã chọn. Nếu hai cách ghép byte cùng tạo ra văn bản ở vùng chồng lấn, ứng dụng ưu tiên tín hiệu từ ký tự Latin, cặp surrogate hợp lệ và các từ đủ hai byte. Đây là cách ước lượng khi không biết ranh giới chuỗi. Dùng bộ lọc văn bản hoặc kiểm tra lại byte gốc trong Hex nếu hai cách đọc đều hợp lý.
+
 ## Đọc cấu trúc và Assembly
 
 Dùng file chương trình do chính bạn biên dịch, chẳng hạn `target/debug/hexscope.exe`. Headers cho chuyển giữa bảng và cây. Chọn một trường hoặc section để xem offset, nhấp đúp để chuyển tới Hex. Sections có tác vụ riêng để tính entropy. Với file bị cắt hoặc parser báo lỗi, quay lại Hex để đọc byte gốc.
