@@ -1,0 +1,19 @@
+[package]
+name = "hexscope"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+hexscope-core = { path = "../crates/hexscope-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde_json.workspace = true
+parking_lot.workspace = true
+tokio = { version = "1", features = ["sync", "rt"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"

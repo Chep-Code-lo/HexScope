@@ -1,0 +1,11 @@
+CREATE TABLE workspaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,updated TEXT NOT NULL);
+INSERT INTO workspaces VALUES('default','Local','');
+CREATE TABLE workspace_files(id TEXT PRIMARY KEY,workspace TEXT NOT NULL REFERENCES workspaces ON DELETE CASCADE,path TEXT NOT NULL,name TEXT NOT NULL,size TEXT NOT NULL,modified TEXT NOT NULL,UNIQUE(workspace,path));
+CREATE TABLE recent_files(file TEXT PRIMARY KEY REFERENCES workspace_files ON DELETE CASCADE,opened TEXT NOT NULL);
+CREATE INDEX recent_by_date ON recent_files(opened);
+CREATE TABLE sessions(workspace TEXT PRIMARY KEY REFERENCES workspaces ON DELETE CASCADE,data TEXT NOT NULL);
+CREATE TABLE application_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE bookmarks(id TEXT PRIMARY KEY,file TEXT NOT NULL REFERENCES workspace_files ON DELETE CASCADE,stamp TEXT NOT NULL,offset TEXT NOT NULL,length TEXT NOT NULL,body TEXT NOT NULL,color TEXT NOT NULL);
+CREATE INDEX by_file ON bookmarks(file,stamp);
+CREATE TABLE collections(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL,name TEXT NOT NULL,source TEXT NOT NULL,checksum TEXT NOT NULL,updated TEXT NOT NULL,enabled INTEGER NOT NULL,disabled TEXT NOT NULL);
+PRAGMA user_version=1;

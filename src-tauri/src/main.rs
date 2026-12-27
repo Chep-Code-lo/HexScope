@@ -1,0 +1,68 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod commands;
+mod export;
+mod state;
+use commands::*;
+use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
+fn main() -> tauri::Result<()> {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .init();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            #[cfg(debug_assertions)]
+            let dir = if std::env::var_os("HEXSCOPE_TEST_PROFILE").is_some() {
+                dir.join("test-profile")
+            } else {
+                dir
+            };
+            app.manage(state::State::new(&dir)?);
+            Ok(())
+        })
+        .on_window_event(|w, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let state = w.state::<state::Shared>().inner().clone();
+                let paths = paths.clone();
+                let win = w.clone();
+                tauri::async_runtime::spawn(async move {
+                    match offload(move || state.many(paths)).await {
+                        Ok(d) => {
+                            let _ = win.emit("opened", d);
+                        }
+                        Err(e) => {
+                            let _ = win.emit("open-error", e);
+                        }
+                    }
+                });
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            boot,
+            validate,
+            initial,
+            pick,
+            recent,
+            release,
+            refresh,
+            read,
+            inspect,
+            settings,
+            save_session,
+            workspace,
+            notes,
+            poll,
+            cancel,
+            page,
+            adjacent_change,
+            clear_cache,
+            start,
+            structure,
+            verify,
+            modules,
+            rules,
+            export::report
+        ])
+        .run(tauri::generate_context!())
+}

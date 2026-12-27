@@ -1,0 +1,490 @@
+.treeitem {
+  position: absolute;
+  left: 0;
+  display: flex;
+  width: 100%;
+  height: 30px;
+  align-items: center;
+  justify-content: flex-start;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  gap: 9px;
+}
+.treeitem.child {
+  padding-left: 40px;
+  font-family: var(--mono);
+  color: var(--sub);
+}
+.treeitem span,
+.treeitem code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.treeitem code {
+  margin-left: auto;
+  color: var(--accent);
+}
+.map .header,
+.legend .header {
+  --cat: var(--warn);
+}
+.map .padding,
+.legend .padding {
+  --cat: var(--muted);
+}
+.map .resource,
+.legend .resource {
+  --cat: var(--teal);
+}
+.map .section,
+.legend .section {
+  --cat: var(--blue);
+}
+.map .section:nth-child(2n),
+.legend .section:nth-child(2n) {
+  --cat: var(--purple);
+}
+.hexrow.head {
+  min-width: 100%;
+}
+.settings select {
+  width: 215px;
+}
+.gridscroll .cell.color {
+  font-weight: 650;
+}
+.gridscroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-size: 12px;
+  position: relative;
+}
+.datagrid {
+  display: grid;
+  min-width: 100%;
+  width: max-content;
+  align-items: stretch;
+}
+.datagrid.th {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  background: var(--surface);
+  height: 32px;
+}
+.th button {
+  position: relative;
+  justify-content: flex-start;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--sub);
+  padding: 0 10px;
+  text-transform: capitalize;
+  font-size: 12px;
+  overflow: hidden;
+}
+.th i {
+  position: absolute;
+  right: 0;
+  border-right: 1px solid var(--border);
+  height: 100%;
+  width: 6px;
+  cursor: ew-resize;
+}
+.datagrid.tr {
+  position: absolute;
+  top: 0;
+  cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 57%, transparent);
+  font: 12px var(--mono);
+}
+.tr:hover {
+  background: var(--hover);
+}
+.tr.marked {
+  background: var(--selected);
+}
+.cell {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 10px;
+  text-overflow: ellipsis;
+  align-content: center;
+  color: var(--sub);
+}
+.cell.address,
+.cell.offset,
+.cell.comment {
+  color: var(--muted);
+}
+.cell.mnemonic,
+.cell.name,
+.cell.symbol,
+.cell.field {
+  color: var(--accent);
+}
+.cell.value,
+.cell.operands {
+  color: var(--fg);
+}
+.cell b {
+  font-weight: 400;
+}
+.cell .reg,
+.cell.library,
+.cell.encoding {
+  color: var(--teal);
+}
+.cell .imm,
+.cell.bookmark {
+  color: var(--warn);
+}
+.cell .mem {
+  color: var(--purple);
+}
+.filter,
+.progress,
+.pager,
+.export,
+.options label,
+.rulelist label,
+.lesson,
+.settings > label,
+.settings > div,
+.stats,
+.legend,
+.compare,
+.diffline,
+.split {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.filter {
+  position: relative;
+  max-width: 100%;
+}
+.filter input {
+  padding-left: 30px;
+}
+.filter svg {
+  position: absolute;
+  left: 8px;
+  color: var(--muted);
+  width: 14px;
+}
+.tools select {
+  max-width: 200px;
+}
+.tools input[type="number"] {
+  width: 70px;
+}
+.tools h2 {
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.progress,
+.pager {
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--sub);
+  flex-wrap: wrap;
+  background: var(--sidebar);
+}
+progress {
+  accent-color: var(--accent);
+  width: 128px;
+  height: 6px;
+}
+.pager {
+  justify-content: flex-end;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  border: 1px solid var(--border);
+  background: var(--border);
+  gap: 1px;
+  margin: 12px 0 22px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.fields button {
+  display: grid;
+  grid-template-columns: minmax(92px, auto) 1fr 14px;
+  min-height: 37px;
+  white-space: normal;
+  text-align: left;
+  background: var(--surface);
+  border-radius: 0;
+  border: 0;
+  font-weight: 400;
+  padding: 8px 12px;
+  gap: 10px;
+}
+.fields code,
+.lesson code,
+.stats code,
+.diffline {
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.fields button svg {
+  opacity: 0;
+  width: 13px;
+}
+.fields button:hover svg {
+  opacity: 1;
+}
+.overview .fields:last-of-type code {
+  font-size: 11px;
+}
+.settings {
+  max-width: 780px;
+}
+.settings > label,
+.settings > div {
+  padding: 9px 12px;
+  justify-content: space-between;
+  min-height: 40px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  gap: 14px;
+}
+.settings select {
+  width: min(220px, 55%);
+}
+.settings h3 {
+  color: var(--accent);
+  margin: 20px 0 8px;
+  font-size: 13px;
+}
+.settings input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+}
+.settings p {
+  padding: 14px 0;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 12px;
+  padding: 14px 0 24px;
+}
+.options label {
+  text-transform: capitalize;
+}
+.options input {
+  width: 16px;
+  height: 16px;
+}
+.lesson,
+.preview {
+  max-height: 176px;
+  overflow: auto;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.lesson strong {
+  color: var(--teal);
+}
+.lesson p {
+  flex-basis: 100%;
+}
+.warn {
+  padding: 7px 12px;
+  display: block;
+  color: var(--sub);
+  line-height: 1.5;
+  background: var(--sidebar);
+  max-height: 80px;
+  overflow: auto;
+}
+.collections {
+  margin: 18px 0;
+}
+.rulelist {
+  overflow: auto;
+  max-height: 300px;
+  margin: 12px 0;
+}
+.rulelist label {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.rulelist span {
+  color: var(--sub);
+}
+.digest {
+  overflow-wrap: anywhere;
+}
+.scangrid {
+  display: flex;
+  height: 320px;
+}
+.split {
+  overflow: hidden;
+  flex: 1;
+  align-items: stretch;
+  gap: 0;
+  min-height: 0;
+}
+.split.horizontal {
+  flex-direction: column;
+}
+.divider {
+  flex: none;
+  background: var(--border);
+  width: 5px;
+  cursor: ew-resize;
+}
+.horizontal .divider {
+  width: auto;
+  height: 5px;
+  cursor: ns-resize;
+}
+.divider:hover {
+  background: var(--accent);
+}
+.stats,
+.legend {
+  flex-wrap: wrap;
+  margin: 12px 0;
+  gap: 12px;
+}
+.stats span {
+  color: var(--sub);
+  font-size: 12px;
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+}
+.stats code {
+  display: block;
+  font-size: 15px;
+  color: var(--fg);
+  padding-top: 4px;
+}
+.plot {
+  width: 100%;
+  height: 205px;
+  cursor: crosshair;
+}
+.hist {
+  height: 100px;
+  display: flex;
+  align-items: flex-end;
+  margin: 10px 0 20px;
+}
+.hist > div {
+  background: var(--teal);
+  flex: 1;
+}
+.hist > div:hover {
+  background: var(--accent);
+}
+.map {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--border) 0 1px,
+    var(--surface) 1px 6px
+  );
+  height: 128px;
+  position: relative;
+  margin: 22px 0;
+}
+.mapitem {
+  position: absolute;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0;
+  padding: 0;
+  min-height: 0;
+  color: var(--fg);
+  border: 0;
+  box-shadow: inset -1px 0 var(--bg);
+  background: color-mix(in srgb, var(--cat) 32%, transparent);
+}
+.mapitem.active {
+  outline: 2px solid var(--cat);
+  outline-offset: -2px;
+}
+.c0 {
+  --cat: var(--accent);
+}
+.c1 {
+  --cat: var(--teal);
+}
+.c2 {
+  --cat: var(--purple);
+}
+.c3 {
+  --cat: var(--warn);
+}
+.c4 {
+  --cat: var(--ok);
+}
+.legend button {
+  border-left: 3px solid var(--cat);
+}
+.compare {
+  flex: none;
+  height: min(38vh, 330px);
+  overflow: auto;
+  align-items: flex-start;
+  padding: 12px;
+}
+.compare > div {
+  flex: 1;
+  min-width: max-content;
+}
+.compare h3 {
+  font-size: 12px;
+}
+.compare small {
+  display: block;
+  margin-bottom: 9px;
+}
+.diffline {
+  height: 21px;
+  white-space: pre;
+  gap: 4px;
+}
+.diffline code {
+  color: var(--muted);
+  margin-right: 6px;
+}
+.different {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+.compare + .fields {
+  display: flex;
+  margin: 0;
+  overflow: auto;
+  flex: none;
+}
+.compare + .fields button {
+  display: flex;
+  flex: 1;
+  padding: 3px 8px;
+}
+.compare + .fields button svg {
+  display: none;
+}
+.context > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

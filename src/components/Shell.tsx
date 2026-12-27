@@ -1,0 +1,717 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type PointerEvent,
+} from "react";
+import { animate } from "motion/mini";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import * as Dialog from "@radix-ui/react-dialog";
+import {
+  Activity,
+  BookOpen,
+  Bookmark,
+  Box,
+  Braces,
+  ChartNoAxesCombined,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Columns2,
+  Cpu,
+  Database,
+  File,
+  FileCheck2,
+  FileCode2,
+  FileOutput,
+  Files,
+  FileText,
+  FolderKanban,
+  FolderOpen,
+  GitCompareArrows,
+  Grid2X2,
+  History,
+  House,
+  Info,
+  Layers3,
+  ListTree,
+  Logs,
+  Map as MapIcon,
+  Maximize,
+  Minus,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Rows2,
+  ScanSearch,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Square,
+  StickyNote,
+  TextCursorInput,
+  Unplug,
+  Workflow,
+  X,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  activate,
+  add,
+  close,
+  docs,
+  error,
+  go,
+  jobs,
+  layout,
+  open,
+  prefs,
+  restore,
+  saveSession,
+  ui,
+  useCurrent,
+  globalViews,
+  library,
+  copy,
+} from "../stores/state";
+import { call, native, size } from "../lib/ipc";
+import type { Doc } from "../lib/types";
+import { useT } from "../lib/i18n";
+import logo from "../assets/mark.svg";
+import { Keys } from "./Home";
+export const groups: [string, [string, LucideIcon][]][] = [
+  [
+    "workspace",
+    [
+      ["home", House],
+      ["files", Files],
+      ["recent", History],
+      ["workspaces", FolderKanban],
+    ],
+  ],
+  [
+    "structure",
+    [
+      ["overview", Grid2X2],
+      ["headers", ListTree],
+      ["sections", Layers3],
+      ["imports", ArrowDownToLine],
+      ["exports", ArrowUpFromLine],
+      ["resources", Box],
+      ["signature", FileCheck2],
+    ],
+  ],
+  [
+    "inspection",
+    [
+      ["hex", Braces],
+      ["asm", Cpu],
+      ["strings", TextCursorInput],
+      ["inspector", ScanSearch],
+    ],
+  ],
+  [
+    "analysis",
+    [
+      ["entropy", ChartNoAxesCombined],
+      ["map", MapIcon],
+      ["yara", ShieldCheck],
+      ["diff", GitCompareArrows],
+    ],
+  ],
+  [
+    "management",
+    [
+      ["rules", FileCode2],
+      ["bookmarks", Bookmark],
+      ["notes", StickyNote],
+      ["reports", FileOutput],
+      ["modules", Workflow],
+    ],
+  ],
+  [
+    "system",
+    [
+      ["settings", Settings2],
+      ["help", BookOpen],
+      ["about", Info],
+    ],
+  ],
+];
+const entries = groups.flatMap((g) => g[1]);
+const widths = { side: 216, right: 284, bottom: 156 };
+const saved = { ...widths };
+function toggle(key: keyof typeof widths) {
+  const v = layout.getState()[key];
+  if (v) saved[key] = v;
+  layout.setState({ [key]: v ? 0 : saved[key] });
+}
+export function drag(e: PointerEvent, apply: (x: number, y: number) => void) {
+  e.preventDefault();
+  const move = (v: globalThis.PointerEvent) =>
+    apply(v.clientX - e.clientX, v.clientY - e.clientY);
+  document.addEventListener("pointermove", move);
+  document.addEventListener(
+    "pointerup",
+    () => document.removeEventListener("pointermove", move),
+    { once: true },
+  );
+}
+function Grip({ name }: { name: keyof typeof widths }) {
+  const v = layout((s) => s[name]);
+  return (
+    <div
+      className={"grip " + name}
+      onDoubleClick={() => toggle(name)}
+      onPointerDown={(e) =>
+        drag(e, (x, y) =>
+          layout.setState({
+            [name]: Math.max(
+              name === "bottom" ? 84 : 178,
+              Math.min(
+                name === "side" ? 330 : 440,
+                v + (name === "bottom" ? -y : name === "side" ? x : -x),
+              ),
+            ),
+          }),
+        )
+      }
+    />
+  );
+}
+function Sidebar() {
+  const t = useT(),
+    view = docs((s) => s.screen),
+    doc = useCurrent(),
+    [fold, set] = useState<string[]>([]);
+  return (
+    <nav>
+      <div className="navhead">
+        {t("workspace")}
+        <button
+          className="icon ml-auto"
+          title={t("open")}
+          onClick={() => void open()}
+        >
+          <FolderOpen />
+        </button>
+      </div>
+      {groups.map(([key, items]) => (
+        <section key={key}>
+          <button
+            className="group"
+            onClick={() =>
+              set(
+                fold.includes(key)
+                  ? fold.filter((v) => v !== key)
+                  : [...fold, key],
+              )
+            }
+          >
+            {fold.includes(key) ? <ChevronRight /> : <ChevronDown />}
+            {t(key)}
+          </button>
+          {!fold.includes(key) &&
+            items.map(([k, I]) => {
+              const reason =
+                !doc && !globalViews.includes(k)
+                  ? "need"
+                  : doc?.structure?.format === "Binary" &&
+                      [
+                        "headers",
+                        "sections",
+                        "imports",
+                        "exports",
+                        "resources",
+                        "signature",
+                      ].includes(k)
+                    ? "unsupported"
+                    : "";
+              return (
+                <button
+                  title={reason ? t(reason) : t(k)}
+                  disabled={!!reason}
+                  key={k}
+                  className={"navitem " + (view === k ? "on" : "")}
+                  onClick={() => go(k)}
+                >
+                  <I />
+                  {t(k)}
+                  {k === "files" && <Count />}
+                </button>
+              );
+            })}
+        </section>
+      ))}
+    </nav>
+  );
+}
+function Count() {
+  const n = docs((s) => s.tabs.length);
+  return <small className="ml-auto">{n}</small>;
+}
+function Title() {
+  const t = useT();
+  return (
+    <header data-tauri-drag-region>
+      <img src={logo} />
+      HexScope<span className="ver">v0.1.0</span>
+      <button
+        className="search"
+        onClick={() => ui.setState({ dialog: "palette" })}
+      >
+        <Search />
+        {t("command")}
+        <Keys value="Ctrl Shift P" />
+      </button>
+      <div className="win">
+        <button title={t("toggle")} onClick={() => toggle("side")}>
+          <PanelLeft />
+        </button>
+        <button title={t("jobs")} onClick={() => toggle("bottom")}>
+          <PanelBottom />
+        </button>
+        <button title={t("inspector")} onClick={() => toggle("right")}>
+          <PanelRight />
+        </button>
+        <i />
+        <button
+          aria-label="Minimize"
+          disabled={!native}
+          onClick={() => void getCurrentWindow().minimize()}
+        >
+          <Minus />
+        </button>
+        <button
+          aria-label="Maximize"
+          disabled={!native}
+          onClick={() => void getCurrentWindow().toggleMaximize()}
+        >
+          <Square />
+        </button>
+        <button
+          aria-label={t("close")}
+          disabled={!native}
+          onClick={() => void getCurrentWindow().close()}
+        >
+          <X />
+        </button>
+      </div>
+    </header>
+  );
+}
+function Tabs() {
+  const t = useT(),
+    { screen, tabs, active } = docs(),
+    split = layout((s) => s.split);
+  const global = globalViews.includes(screen);
+  return (
+    <div className="tabs">
+      <div className="tabstrip">
+        <button className={global ? "on" : ""} onClick={() => go("home")}>
+          <House />
+          {global ? t(screen) : t("home")}
+        </button>
+        {tabs.map((f) => (
+          <div
+            key={f.id}
+            className={"tab " + (!global && active === f.id ? "on" : "")}
+            onAuxClick={(e) => {
+              if (e.button === 1) void close(f.id);
+            }}
+          >
+            <button title={f.path} onClick={() => activate(f.id)}>
+              <File />
+              {f.name}
+            </button>
+            <button
+              className="icon"
+              title={t("close")}
+              onClick={() => void close(f.id)}
+            >
+              <X />
+            </button>
+          </div>
+        ))}
+        <button title={t("open")} onClick={() => void open()}>
+          <Plus />
+        </button>
+      </div>
+      {["hex", "asm"].includes(screen) &&
+        (["vertical", "horizontal"] as const).map((k) => (
+          <button
+            title={t("split") + " · " + k}
+            className={split === k ? "on" : ""}
+            key={k}
+            onClick={() => layout.setState({ split: split === k ? "none" : k })}
+          >
+            {k === "horizontal" ? <Rows2 /> : <Columns2 />}
+          </button>
+        ))}
+      <button
+        className="icon"
+        title={t("max")}
+        onClick={() => ui.setState((s) => ({ focus: !s.focus }))}
+      >
+        <Maximize />
+      </button>
+    </div>
+  );
+}
+function Jobs() {
+  const items = jobs((s) => s.items),
+    t = useT();
+  return (
+    <div className="jobs">
+      <h3>
+        <Logs />
+        {t("jobs")}
+        <button className="icon ml-auto" onClick={() => toggle("bottom")}>
+          <X />
+        </button>
+      </h3>
+      {!Object.keys(items).length && <p>{t("noJobs")}</p>}
+      {Object.values(items).map((j) => (
+        <div className="tools" key={j.id}>
+          {j.kind} · {j.status} · {j.duration} ms{" "}
+          {j.progress !== null && Math.floor(j.progress * 100) + "%"}
+          {["Running", "Queued"].includes(j.status) && (
+            <button
+              onClick={() => void call("cancel", { job: j.id }).catch(error)}
+            >
+              {t("cancel")}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+export function Modal({
+  title,
+  children,
+  dismiss,
+}: {
+  title: string;
+  children: ReactNode;
+  dismiss: () => void;
+}) {
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(v) => {
+        if (!v) dismiss();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="overlay" />
+        <Dialog.Content aria-describedby={undefined} className="modal">
+          <Dialog.Title>{title}</Dialog.Title>
+          <Dialog.Close className="icon">
+            <X />
+          </Dialog.Close>
+          {children}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+function Palette() {
+  const t = useT(),
+    [q, set] = useState(""),
+    doc = useCurrent();
+  const items: [string, LucideIcon][] = [["open", FolderOpen], ...entries];
+  const list = items.filter(
+    ([k]) =>
+      (doc || globalViews.includes(k) || k === "open") &&
+      t(k).toLowerCase().includes(q.toLowerCase()),
+  );
+  function choose(k: string) {
+    if (k === "open") void open();
+    else go(k);
+  }
+  return (
+    <Modal title={t("palette")} dismiss={() => ui.setState({ dialog: "" })}>
+      <input
+        autoFocus
+        value={q}
+        onChange={(e) => set(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && list[0]) choose(list[0][0]);
+        }}
+        placeholder={t("command")}
+      />
+      <div className="list">
+        {list.map(([k, I]) => (
+          <button key={k} onClick={() => choose(k)}>
+            <I />
+            {t(k)}
+          </button>
+        ))}
+        {!list.length && t("noData")}
+      </div>
+    </Modal>
+  );
+}
+function useLifecycle() {
+  useEffect(() => {
+    const clean: (() => void)[] = [];
+    if (native) {
+      const win = getCurrentWindow();
+      void call("boot")
+        .then((b) => {
+          if (!b.settings.restore) b.session = null;
+          return restore(b);
+        })
+        .then(() => call("initial"))
+        .then(add)
+        .catch(error);
+      void win
+        .listen<Doc[]>("opened", (e) => void add(e.payload).catch(error))
+        .then((f) => clean.push(f));
+      void win
+        .listen<string>("open-error", (e) => error(e.payload))
+        .then((f) => clean.push(f));
+      void win
+        .onDragDropEvent((e) =>
+          ui.setState({ drag: ["enter", "over"].includes(e.payload.type) }),
+        )
+        .then((f) => clean.push(f));
+      void win
+        .onCloseRequested(async (e) => {
+          e.preventDefault();
+          try {
+            await saveSession();
+          } catch (err) {
+            error(err);
+          }
+          await win.destroy();
+        })
+        .then((f) => clean.push(f));
+    }
+    function key(e: KeyboardEvent) {
+      const k = e.key.toLowerCase(),
+        ctrl = e.ctrlKey || e.metaKey,
+        s = docs.getState(),
+        input = (e.target as Element)?.closest?.(
+          "input,textarea,select,[contenteditable]",
+        );
+      if (ui.getState().error || document.querySelector('[role="dialog"]'))
+        return;
+      if (input && !["escape", "f3"].includes(k)) return;
+      let action: (() => void) | undefined;
+      if (ctrl) {
+        if (k === "o") action = () => void open();
+        if (k === "w" && s.active) action = () => void close(s.active);
+        if (k === "tab" && s.tabs.length)
+          action = () =>
+            activate(
+              s.tabs[
+                (s.tabs.findIndex((t) => t.id === s.active) +
+                  (e.shiftKey ? -1 : 1) +
+                  s.tabs.length) %
+                  s.tabs.length
+              ].id,
+            );
+        if (k === "b") action = () => toggle("side");
+        if (k === "j") action = () => toggle("bottom");
+        if (k === ",") action = () => go("settings");
+        if (k === "p" && e.shiftKey)
+          action = () => ui.setState({ dialog: "palette" });
+        if (k === "e" && e.shiftKey && s.active) action = () => go("reports");
+        if (["g", "f"].includes(k) && s.active)
+          action = () => {
+            if (k === "f") {
+              const el =
+                document.querySelector<HTMLInputElement>("[data-search]");
+              if (el) {
+                el.focus();
+                return;
+              }
+            }
+            go("hex");
+            ui.setState({ dialog: k === "g" ? "jump" : "find" });
+          };
+      }
+      if (k === "escape")
+        action = () => ui.setState({ dialog: "", focus: false, drag: false });
+      if (k === "f3" && s.active)
+        action = () =>
+          window.dispatchEvent(
+            new CustomEvent("findNext", { detail: e.shiftKey ? -1 : 1 }),
+          );
+      if (action) {
+        e.preventDefault();
+        action();
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => {
+      clean.forEach((f) => f());
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+}
+export function Shell({
+  children,
+  inspector,
+}: {
+  children: ReactNode;
+  inspector?: ReactNode;
+}) {
+  useLifecycle();
+  const toastElement = useRef<HTMLDivElement>(null),
+    t = useT(),
+    p = prefs(),
+    s = docs((d) => d.screen),
+    d = useCurrent(),
+    { side, right, bottom } = layout(),
+    { focus, dialog, message, error: err, drag: dragging, busy } = ui(),
+    workspace = library((v) => v.workspace.name);
+  useEffect(() => {
+    const el = toastElement.current;
+    if (
+      !message ||
+      !el ||
+      !p.motion ||
+      !el.animate ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const entry = animate(
+      el,
+      { opacity: [0, 1], transform: ["translateY(6px)", "translateY(0)"] },
+      { duration: 0.14 },
+    );
+    return () => entry.cancel();
+  }, [message, p.motion]);
+  useEffect(() => {
+    const el = document.documentElement;
+    el.lang = p.lang;
+    el.dataset.theme = p.theme;
+    el.dataset.dense = String(p.dense);
+    el.dataset.motion = String(p.motion);
+    el.style.setProperty("--mono", `"${p.font}",monospace`);
+    el.style.setProperty("--fs", p.fontSize + "px");
+    el.style.setProperty("--accent", p.accent);
+  }, [p]);
+  return (
+    <div className="shell">
+      <Title />
+      <div className="desk">
+        {!focus && (
+          <>
+            <aside>
+              {[
+                ["home", House],
+                ["files", Files],
+                ["workspaces", FolderKanban],
+                ["palette", Search],
+                ["rules", ShieldCheck],
+                ["modules", Box],
+                ["help", CircleHelp],
+                ["settings", Settings2],
+              ].map(([key, Icon]) => {
+                const k = String(key);
+                return (
+                  <button
+                    className={s === k ? "on" : ""}
+                    title={t(k)}
+                    key={k}
+                    onClick={() =>
+                      k === "palette" ? ui.setState({ dialog: k }) : go(k)
+                    }
+                  >
+                    <Icon />
+                  </button>
+                );
+              })}
+            </aside>
+            {side > 0 && (
+              <div className="sidewrap" style={{ width: side }}>
+                <Sidebar />
+                <Grip name="side" />
+              </div>
+            )}
+          </>
+        )}
+        <div className="work">
+          <Tabs />
+          <div className="editors">
+            <div className="center">
+              {d && !globalViews.includes(s) && (
+                <div className="crumb">
+                  <FileText />
+                  {d.name}
+                  <ChevronRight />
+                  {t(s)}
+                </div>
+              )}
+              {children}
+            </div>
+            {!focus &&
+              right > 0 &&
+              d &&
+              !globalViews.includes(s) &&
+              inspector && (
+                <div className="rightwrap" style={{ width: right }}>
+                  <Grip name="right" />
+                  {inspector}
+                </div>
+              )}
+          </div>
+          {!focus && bottom > 0 && (
+            <div className="botwrap" style={{ height: bottom }}>
+              <Grip name="bottom" />
+              <Jobs />
+            </div>
+          )}
+        </div>
+      </div>
+      <footer>
+        <button onClick={() => toggle("bottom")}>
+          <Activity />
+          {busy ? t("loading") : t("ready")}
+        </button>
+        <span>
+          <Database />
+          {workspace || t("workspace")}
+        </span>
+        {d && (
+          <span>
+            {d.format} · {size(d.size)}
+          </span>
+        )}
+        <span className="ml-auto">
+          <Unplug />
+          {t("offline")}
+        </span>
+        <span>
+          <ShieldCheck />
+          {t("readOnly")}
+        </span>
+        <button onClick={() => go("settings")}>{p.lang.toUpperCase()}</button>
+      </footer>
+      {dialog === "palette" && <Palette />}
+      {message && (
+        <div ref={toastElement} className="toast" role="status">
+          <Check />
+          {message}
+        </div>
+      )}
+      {dragging && <div className="drag">{t("drop")}</div>}
+      {err && (
+        <Modal title={t("problem")} dismiss={() => ui.setState({ error: "" })}>
+          <pre>{err}</pre>
+          <p>{t("recover")}</p>
+          <button onClick={() => copy(err)}>{t("details")}</button>
+        </Modal>
+      )}
+    </div>
+  );
+}
