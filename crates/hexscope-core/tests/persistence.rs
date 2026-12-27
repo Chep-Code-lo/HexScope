@@ -45,8 +45,11 @@ fn workspace_and_exports() {
 }
 #[cfg(windows)]
 #[test]
-fn windows_signature() {
+fn missing_embedded_signature_does_not_claim_the_file_is_unsigned() {
     let d = Document::open(&std::env::current_exe().unwrap()).unwrap();
     let v = signature::verify(&d).unwrap();
-    assert_eq!(v["Verification"], "Unsigned")
+    assert_eq!(v["WinTrust"], "0x800B0100");
+    assert_eq!(v["Verification"], "No embedded signature");
+    assert_eq!(v["Presence"], "No embedded signature");
+    assert_eq!(v["Revocation"], "Offline · skipped");
 }

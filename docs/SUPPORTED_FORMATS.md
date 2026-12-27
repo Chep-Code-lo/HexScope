@@ -1,5 +1,7 @@
 # Supported input
 
+On Windows, Digital Signature uses offline WinVerifyTrust for embedded PE signatures. A file reported as “No embedded signature” may still be signed through a Windows catalog. HexScope does not query catalogs or check revocation.
+
 | Input | Inspection |
 | --- | --- |
 | Arbitrary regular file, empty, truncated or unrecognized | Metadata, read-only ranges, hash, search, byte analysis, comparison and manual disassembly when there are bytes |

@@ -42,14 +42,21 @@ pub fn verify(doc: &Document) -> Result<Value> {
             &mut action,
             (&mut data as *mut WINTRUST_DATA).cast(),
         ) as u32;
+        // WTD_CHOICE_FILE does not check Windows security catalogs.
+        const NO_EMBEDDED: &str = "No embedded signature";
         let status = match code {
             0 => "Valid",
-            0x800b0100 => "Unsigned",
+            0x800b0100 => NO_EMBEDDED,
             0x80096010 | 0x800b0004 | 0x800b0101 | 0x800b0111 => "Invalid",
             0x800b0001 | 0x800b0003 => "Verification unavailable",
             _ => "Unknown",
         };
-        let mut out = json!({"Verification":status,"Presence":if code==0x800b0100{"Unsigned"}else{"Unknown"},"WinTrust":format!("0x{code:08X}"),"Revocation":"Offline · skipped"});
+        let mut out = json!({
+            "Verification": status,
+            "Presence": if code == 0x800b0100 { NO_EMBEDDED } else { "Unknown" },
+            "WinTrust": format!("0x{code:08X}"),
+            "Revocation": "Offline · skipped"
+        });
         if !data.hWVTStateData.is_null() {
             let prov = WTHelperProvDataFromStateData(data.hWVTStateData);
             if !prov.is_null() {

@@ -278,8 +278,8 @@ const words = {
   path: ["Include full path", "Kèm đường dẫn đầy đủ"],
   saved: ["Saved", "Đã lưu"],
   verification: [
-    "Offline verification · no online revocation check",
-    "Xác minh ngoại tuyến · không kiểm tra thu hồi trực tuyến",
+    "Only embedded signatures are checked offline. Windows catalogs and certificate revocation are not checked.",
+    "Chỉ xác minh chữ ký nhúng khi ngoại tuyến. Không kiểm tra chữ ký qua catalog Windows hoặc trạng thái thu hồi chứng thư.",
   ],
   limits: ["Limits", "Giới hạn"],
   columns: ["Columns", "Cột"],
