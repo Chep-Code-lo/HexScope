@@ -8,14 +8,19 @@ import assert from "node:assert/strict";
 const out = ".local/release";
 await mkdir(out, { recursive: true });
 const port = 9631;
-const child = spawn(resolve("target/release/hexscope.exe"), [], {
-  windowsHide: true,
-  env: {
-    ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
-    WEBVIEW2_USER_DATA_FOLDER: resolve(out, "profile"),
+const started = Date.now();
+const child = spawn(
+  resolve(process.env.HEXSCOPE_RELEASE_EXE ?? "target/release/hexscope.exe"),
+  [],
+  {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
+      WEBVIEW2_USER_DATA_FOLDER: resolve(out, "profile"),
+    },
   },
-});
+);
 let browser;
 try {
   for (let i = 0; i < 80 && !browser; i++) {
@@ -36,6 +41,17 @@ try {
     if (r.status() >= 400) errors.push(String(r.status()) + " " + r.url());
   });
   await page.waitForSelector(".shell");
+  await page.locator(".actions").waitFor();
+  const firstPaint = await page.evaluate(() => {
+    const paint = performance.getEntriesByName("first-contentful-paint")[0];
+    return paint ? performance.timeOrigin + paint.startTime : null;
+  });
+  console.info(
+    "Home observed (ms)",
+    Date.now() - started,
+    "FCP (ms)",
+    firstPaint && Math.round(firstPaint - started),
+  );
   assert.ok(!page.url().includes(":1420"), "Expected bundled assets");
   const nav = page.locator("nav");
   await nav.getByRole("button", { name: /^(Home|Trang chủ)$/ }).click();

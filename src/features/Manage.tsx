@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FolderOpen,
   RefreshCw,
@@ -15,11 +15,10 @@ import {
   error,
   go,
   jobs,
+  invalidateScans,
   prefs,
   run,
   space,
-  ui,
-  update,
   type Tab,
 } from "../stores/state";
 import {
@@ -28,15 +27,16 @@ import {
   Table,
   Export,
   saveReport,
-  usePosition,
   Paginator,
 } from "../components/Data";
-import { Modal } from "../components/Shell";
 import { shortcuts, Keys } from "../components/Home";
 import type { Rule, Row, Preferences } from "../lib/types";
 import { cache } from "./hex/cache";
 import logo from "../assets/mark.svg";
 import { Notices } from "./Notices";
+// A picker may outlive the view that opened it. A new mount must list the
+// committed collections, even when the user switched to the scanner meanwhile.
+let ruleUpdate: Promise<void> | undefined;
 export function Rules({ d }: { d?: Tab }) {
   const openRules = docs((s) => s.tabs).filter((tab) =>
     /\.yara?$/i.test(tab.name),
@@ -46,18 +46,43 @@ export function Rules({ d }: { d?: Tab }) {
     [key, pick] = useState(""),
     t = useT();
   const current = data.find((v) => v.id === key) ?? data[0];
+  const mounted = useRef(false);
   async function act(action: string, id?: string, rule?: string) {
+    if (ruleUpdate) return;
     wait(true);
-    try {
-      set(await call("rules", { action, id, rule }));
-    } catch (e) {
-      error(e);
-    } finally {
-      wait(false);
-    }
+    ruleUpdate = call("rules", { action, id, rule })
+      .then((next) => {
+        if (!next) return;
+        invalidateScans();
+        if (mounted.current) set(next);
+      })
+      .catch(error)
+      .finally(() => {
+        ruleUpdate = undefined;
+        if (mounted.current) wait(false);
+      });
+    await ruleUpdate;
   }
   useEffect(() => {
-    void act("list");
+    let live = true;
+    mounted.current = true;
+    async function load() {
+      await ruleUpdate;
+      if (!live) return;
+      try {
+        const next = await call("rules", { action: "list" });
+        if (live && next) set(next);
+      } catch (e) {
+        if (live) error(e);
+      } finally {
+        if (live) wait(false);
+      }
+    }
+    void load();
+    return () => {
+      live = false;
+      mounted.current = false;
+    };
   }, []);
   return (
     <div className="scroll pad">
@@ -114,6 +139,7 @@ export function Rules({ d }: { d?: Tab }) {
               <>
                 <button
                   title={t("refresh")}
+                  disabled={busy}
                   className="icon"
                   onClick={() => void act("refresh", r.id)}
                 >
@@ -121,6 +147,7 @@ export function Rules({ d }: { d?: Tab }) {
                 </button>
                 <button
                   title={t("remove")}
+                  disabled={busy}
                   className="icon"
                   onClick={() => void act("remove", r.id)}
                 >
@@ -184,13 +211,14 @@ function Scanner({ d, ready }: { d: Tab; ready: boolean }) {
   const t = useT(),
     [skip, set] = useState(0),
     { page, job } = useJob(d, "yara", skip, 256),
-    [row, pick] = useState<Row>();
+    [row, pick] = useState<Row>(),
+    scanning = job?.status === "Queued" || job?.status === "Running";
   return (
     <>
       <div className="tools">
         <button
           className="primary"
-          disabled={!ready || BigInt(d.size) > 67108864n}
+          disabled={!ready || scanning || BigInt(d.size) > 67108864n}
           onClick={() => {
             pick(undefined);
             set(0);
@@ -214,7 +242,8 @@ function Scanner({ d, ready }: { d: Tab; ready: boolean }) {
         )}
       </div>
       <Progress job={job} />
-      <div className="scangrid">
+      {scanning && <small>{t("scanHint")}</small>}
+      <div className="scangrid" aria-busy={scanning}>
         <Table
           rows={page?.rows ?? []}
           onRow={pick}
@@ -229,60 +258,10 @@ function Scanner({ d, ready }: { d: Tab; ready: boolean }) {
         />
       </div>
       <Paginator skip={skip} set={set} page={page} />
-      {row && <pre className="preview">{JSON.stringify(row, null, 2)}</pre>}
+      {row && page?.rows.includes(row) && (
+        <pre className="preview">{JSON.stringify(row, null, 2)}</pre>
+      )}
     </>
-  );
-}
-export function NoteEditor({ d, dialog }: { d: Tab; dialog: string }) {
-  const t = useT(),
-    old = d.notes?.find((n) => dialog === "edit:" + n.id),
-    { at, end } = usePosition(d),
-    [body, set] = useState(old?.body ?? ""),
-    [color, paint] = useState(old?.color ?? "#60a5fa");
-  const min = at < end ? at : end,
-    max = at > end ? at : end;
-  const dismiss = () => ui.setState({ dialog: "" });
-  async function save() {
-    try {
-      const notes = await call("notes", {
-        id: d.id,
-        change: {
-          id: old?.id ?? "",
-          offset: old?.offset ?? String(min),
-          length: old?.length ?? String(max - min + 1n),
-          body,
-          color,
-        },
-      });
-      update(d.id, { notes });
-      dismiss();
-    } catch (e) {
-      error(e);
-    }
-  }
-  return (
-    <Modal title={t("newNote")} dismiss={dismiss}>
-      <div className="tools">
-        Offset {old?.offset ?? String(min)} ·{" "}
-        {old?.length ?? String(max - min + 1n)} B
-        <input
-          type="color"
-          value={color}
-          onChange={(e) => paint(e.target.value)}
-        />
-      </div>
-      <textarea
-        className="w-full mb-4"
-        rows={5}
-        autoFocus
-        maxLength={1024}
-        value={body}
-        onChange={(e) => set(e.target.value)}
-      />
-      <button className="primary" onClick={() => void save()}>
-        {t("save")}
-      </button>
-    </Modal>
   );
 }
 export function Reports({ d }: { d: Tab }) {
@@ -313,12 +292,25 @@ export function Reports({ d }: { d: Tab }) {
     ]),
     [format, fmt] = useState("json"),
     [table, pick] = useState("sections"),
-    csv = format === "csv";
+    csv = format === "csv",
+    selected = csv ? [table] : chosen,
+    missing = jobs((s) =>
+      selected.some(
+        (field) =>
+          ["hash", "entropy", "strings", "asm", "yara", "diff"].includes(
+            field,
+          ) && s.items[d.id + field]?.status !== "Completed",
+      ),
+    );
   return (
     <div className="scroll pad">
       <h2>{t("reports")}</h2>
       <div className="tools">
-        <select value={format} onChange={(e) => fmt(e.target.value)}>
+        <select
+          aria-label={t("format")}
+          value={format}
+          onChange={(e) => fmt(e.target.value)}
+        >
           {["json", "html", "csv", "pdf"].map((v) => (
             <option key={v} value={v}>
               {v.toUpperCase()}
@@ -326,7 +318,11 @@ export function Reports({ d }: { d: Tab }) {
           ))}
         </select>
         {csv && (
-          <select value={table} onChange={(e) => pick(e.target.value)}>
+          <select
+            aria-label={t("reportTable")}
+            value={table}
+            onChange={(e) => pick(e.target.value)}
+          >
             {fields
               .filter((v) => !["metadata", "path", "hash"].includes(v))
               .map((v) => (
@@ -357,11 +353,15 @@ export function Reports({ d }: { d: Tab }) {
           ))}
         </div>
       )}
+      {missing && (
+        <p className="warn" role="status">
+          {t(csv ? "missingTable" : "partialExport")}
+        </p>
+      )}
       <button
+        disabled={csv && missing}
         className="primary"
-        onClick={() =>
-          void saveReport(d, format, csv ? table : "", csv ? [table] : chosen)
-        }
+        onClick={() => void saveReport(d, format, csv ? table : "", selected)}
       >
         <FileDown />
         {t("export")}

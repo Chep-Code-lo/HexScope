@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Copy, Download, FileCode2, RefreshCw } from "lucide-react";
 import { call, size } from "../lib/ipc";
 import { useT } from "../lib/i18n";
@@ -10,7 +10,7 @@ import {
   type Tab,
   prefs,
   ui,
-  update,
+  changeNotes,
   select,
 } from "../stores/state";
 import {
@@ -152,7 +152,7 @@ export function Structure({ d, view }: { d: Tab; view: StructView }) {
     [selected, pick] = useState<Row>(),
     learn = prefs((s) => s.learn),
     [skip, set] = useState(0),
-    pages = useJob(d, "sections", skip, 256),
+    pages = useJob(view === "sections" ? d : undefined, "sections", skip, 256),
     [tree, mode] = useState(false);
   if (!s) return <div className="nothing">{t("loading")}</div>;
   const sections = view === "sections",
@@ -241,21 +241,27 @@ export function Signature({ d }: { d: Tab }) {
 }
 export function Notes({ d, notes }: { d: Tab; notes: boolean }) {
   const t = useT(),
-    [row, pick] = useState<Row>();
+    [row, pick] = useState<Row>(),
+    [removing, setRemoving] = useState(false),
+    rows = useMemo(
+      () => (d.notes ?? []).filter((n) => !notes || n.body),
+      [d.notes, notes],
+    );
   async function remove() {
+    if (removing || !row) return;
+    setRemoving(true);
     try {
-      const next = await call("notes", { id: d.id, remove: String(row?.id) });
-      update(d.id, { notes: next });
+      await changeNotes(d.id, { remove: String(row.id) });
       pick(undefined);
     } catch (e) {
       error(e);
+    } finally {
+      setRemoving(false);
     }
   }
   return (
     <Table
-      rows={(d.notes ?? [])
-        .filter((n) => !notes || n.body)
-        .map((n) => ({ ...n }))}
+      rows={rows}
       d={d}
       columns={["offset", "length", "body", "color"]}
       onRow={pick}
@@ -267,7 +273,7 @@ export function Notes({ d, notes }: { d: Tab; notes: boolean }) {
           >
             {t("newNote")}
           </button>
-          {row && (
+          {row && rows.some((n) => n.id === row.id) && (
             <>
               <button
                 onClick={() => {
@@ -277,7 +283,9 @@ export function Notes({ d, notes }: { d: Tab; notes: boolean }) {
               >
                 {t("view")}
               </button>
-              <button onClick={() => void remove()}>{t("remove")}</button>
+              <button disabled={removing} onClick={() => void remove()}>
+                {t("remove")}
+              </button>
             </>
           )}
           <Export d={d} table="notes" />

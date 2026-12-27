@@ -29,6 +29,7 @@ const child = spawn(
     env: {
       ...process.env,
       HEXSCOPE_TEST_PROFILE: "1",
+      WEBVIEW2_USER_DATA_FOLDER: resolve(out, "webview-profile"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
     },
     windowsHide: true,
@@ -180,7 +181,10 @@ try {
     .getByRole("button", { name: "Compare Files", exact: true })
     .click();
   await page.locator(".compare + .fields").waitFor();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page
+    .locator(".pane .tools.bar")
+    .getByRole("button", { name: "Next", exact: true })
+    .click();
   await shot("diff");
   await page
     .locator(".tabstrip")

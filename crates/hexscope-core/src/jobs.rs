@@ -66,7 +66,6 @@ impl Output {
 }
 struct Task {
     job: Job,
-    other: Option<String>,
     start: Instant,
     control: Arc<Control>,
     output: Option<Arc<Output>>,
@@ -84,16 +83,17 @@ impl Drop for Slot {
         self.0.fetch_sub(1, Ordering::Release);
     }
 }
+fn worker_count(n: usize) -> usize {
+    n.clamp(
+        1,
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8),
+    )
+}
 fn pool(n: usize) -> Result<rayon::ThreadPool> {
     rayon::ThreadPoolBuilder::new()
-        .num_threads(
-            n.clamp(
-                1,
-                std::thread::available_parallelism()
-                    .map_or(1, usize::from)
-                    .min(8),
-            ),
-        )
+        .num_threads(n)
         .thread_name(|n| format!("analysis-{n}"))
         .build()
         .map_err(|e| Error::Internal(e.to_string()))
@@ -102,18 +102,27 @@ impl Jobs {
     pub fn new(n: usize) -> Result<Self> {
         Ok(Self {
             tasks: Default::default(),
-            pool: Mutex::new(pool(n)?),
+            pool: Mutex::new(pool(worker_count(n))?),
             pending: Default::default(),
         })
     }
     pub fn configure(&self, n: usize) -> Result<()> {
+        self.configure_with(n, || Ok(()))
+    }
+    /// Prepare the replacement first, but keep the old pool if persistence fails.
+    pub fn configure_with(&self, n: usize, save: impl FnOnce() -> Result<()>) -> Result<()> {
+        let n = worker_count(n);
         let mut p = self.pool.lock();
-        if p.current_num_threads() != n {
-            if self.tasks.lock().values().any(|t| active(&t.job)) {
-                return Err(Error::Limit("wait for running jobs".into()));
-            }
-            *p = pool(n)?
+        if p.current_num_threads() == n {
+            return save();
         }
+        // Closing or replacing a job detaches its public ID before the worker exits.
+        if self.pending.load(Ordering::Acquire) != 0 {
+            return Err(Error::Limit("wait for running jobs".into()));
+        }
+        let replacement = pool(n)?;
+        save()?;
+        *p = replacement;
         Ok(())
     }
     pub fn start(
@@ -129,7 +138,7 @@ impl Jobs {
             return Err(Error::Limit("32 active or queued jobs".into()));
         }
         let job = Job {
-            other: other.clone(),
+            other,
             id: id(),
             doc,
             kind,
@@ -147,14 +156,12 @@ impl Jobs {
         let ctrl = Arc::new(Control::default());
         {
             let mut map = tasks.lock();
-            map.retain(|_, t| {
-                if t.job.doc == job.doc && t.job.kind == job.kind {
-                    t.control.cancel();
-                    false
-                } else {
-                    true
-                }
-            });
+            let replaced = map
+                .extract_if(|_, t| t.job.doc == job.doc && t.job.kind == job.kind)
+                .next();
+            if let Some((_, previous)) = &replaced {
+                previous.control.cancel();
+            }
             if map.len() >= 64 {
                 return Err(Error::Limit("64 retained jobs".into()));
             }
@@ -163,17 +170,22 @@ impl Jobs {
                 Task {
                     job: job.clone(),
                     start: Instant::now(),
-                    other,
                     control: ctrl.clone(),
                     output: None,
                 },
             );
+            // Destructors for large result tables must not block poll/cancel.
+            drop(map);
+            drop(replaced);
         }
         self.pool.lock().spawn(move || {
             let _slot = slot;
             {
                 let mut map = tasks.lock();
                 let Some(t) = map.get_mut(&id) else { return };
+                if t.job.status == "Cancelled" {
+                    return;
+                }
                 t.job.status = "Running".into()
             }
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -223,21 +235,34 @@ impl Jobs {
             .ok_or(Error::Cancelled)
     }
     pub fn cancel(&self, id: &str) {
-        if let Some(t) = self.tasks.lock().get(id) {
-            t.control.cancel()
+        if let Some(t) = self.tasks.lock().get_mut(id) {
+            t.control.cancel();
+            if t.job.status == "Queued" {
+                t.job.status = "Cancelled".into();
+                t.job.duration = t.start.elapsed().as_millis() as u64;
+            }
         }
     }
     pub fn close(&self, doc: &str) {
-        self.tasks.lock().retain(|_, t| {
-            let remove = t.job.doc == doc || t.other.as_deref() == Some(doc);
-            if remove {
-                t.control.cancel()
-            }
-            !remove
-        })
+        self.discard(|job| job.doc == doc || job.other.as_deref() == Some(doc))
+    }
+    pub fn invalidate_kind(&self, kind: &str) {
+        self.discard(|job| job.kind == kind)
     }
     pub fn clear(&self) {
-        self.tasks.lock().retain(|_, t| active(&t.job))
+        self.discard(|job| !active(job))
+    }
+    fn discard(&self, remove: impl Fn(&Job) -> bool) {
+        let mut map = self.tasks.lock();
+        let removed = map
+            .extract_if(|_, t| remove(&t.job))
+            .map(|(_, t)| {
+                t.control.cancel();
+                t
+            })
+            .collect::<Vec<_>>();
+        drop(map);
+        drop(removed);
     }
 }
 fn active(j: &Job) -> bool {

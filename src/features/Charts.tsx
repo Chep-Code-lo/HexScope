@@ -1,32 +1,53 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react";
 import { useT } from "../lib/i18n";
 import { go, run, select, type Tab } from "../stores/state";
 import { Export, Progress, useJob, usePosition } from "../components/Data";
 import { hex, parseOffset } from "../lib/ipc";
 import type { Page } from "../lib/types";
+const Histogram = memo(function Histogram({ values }: { values?: number[] }) {
+  const peak = values ? Math.max(1, ...values) : 1;
+  return (
+    <div className="hist">
+      {values?.map((n, i) => (
+        <div
+          key={i}
+          title={hex(i, 2) + " · " + n}
+          style={{ height: (n / peak) * 100 + "%" }}
+        />
+      ))}
+    </div>
+  );
+});
 function Plot({ d, page }: { d: Tab; page: Page }) {
   const ref = useRef<HTMLCanvasElement>(null),
     [hover, set] = useState(-1),
-    [anchor, mark] = useState(-1),
+    anchor = useRef(-1),
     t = useT();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let width = -1,
+      height = -1,
+      ratio = 0;
     const draw = () => {
       const scale = window.devicePixelRatio,
         w = el.clientWidth,
         h = el.clientHeight;
-      if (!w || !h) return;
+      if (!w || !h || (width === w && height === h && ratio === scale)) return;
+      width = w;
+      height = h;
+      ratio = scale;
       el.width = w * scale;
       el.height = h * scale;
       const ctx = el.getContext("2d");
       if (!ctx) return;
       ctx.scale(scale, scale);
-      const token = (k: string) =>
-        getComputedStyle(document.documentElement)
-          .getPropertyValue("--" + k)
-          .trim();
+      const style = getComputedStyle(document.documentElement);
+      const token = (k: string) => style.getPropertyValue("--" + k).trim();
+      const teal = token("teal"),
+        blue = token("blue"),
+        purple = token("purple");
       ctx.strokeStyle = token("border");
       ctx.font = "11px monospace";
       ctx.fillStyle = token("sub");
@@ -47,12 +68,12 @@ function Plot({ d, page }: { d: Tab; page: Page }) {
         if (i === 0) ctx.moveTo(x, y);
         ctx.lineTo(x + step / 2, y);
         if (i === page.rows.length - 1) ctx.lineTo(w, y);
-        ctx.fillStyle = token(v < 3 ? "teal" : v < 6 ? "blue" : "purple");
+        ctx.fillStyle = v < 3 ? teal : v < 6 ? blue : purple;
         ctx.globalAlpha = 0.4 + v * 0.075;
         ctx.fillRect(x, h - 28, step + 1, 22);
         ctx.globalAlpha = 1;
       });
-      ctx.strokeStyle = token("blue");
+      ctx.strokeStyle = blue;
       ctx.lineWidth = 1.75;
       ctx.stroke();
     };
@@ -67,7 +88,9 @@ function Plot({ d, page }: { d: Tab; page: Page }) {
       0,
       Math.min(
         page.rows.length - 1,
-        Math.floor(((x - r.left - 24) / (r.width - 24)) * page.rows.length),
+        Math.floor(
+          ((x - r.left - 24) / Math.max(1, r.width - 24)) * page.rows.length,
+        ),
       ),
     );
   }
@@ -77,21 +100,26 @@ function Plot({ d, page }: { d: Tab; page: Page }) {
       <canvas
         ref={ref}
         className="plot"
+        aria-label={t("entropy")}
         onPointerMove={(e) => set(index(e.clientX))}
         onPointerLeave={() => set(-1)}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          mark(index(e.clientX));
+          anchor.current = index(e.clientX);
+        }}
+        onPointerCancel={() => {
+          anchor.current = -1;
         }}
         onPointerUp={(e) => {
-          if (anchor < 0) return;
+          const start = anchor.current;
+          anchor.current = -1;
+          if (start < 0 || start >= page.rows.length) return;
           const end = index(e.clientX);
           select(
             d.id,
-            BigInt(String(page.rows[Math.min(end, anchor)].offset)),
-            BigInt(String(page.rows[Math.max(end, anchor)].end)) - 1n,
+            BigInt(String(page.rows[Math.min(end, start)].offset)),
+            BigInt(String(page.rows[Math.max(end, start)].end)) - 1n,
           );
-          mark(-1);
         }}
         onDoubleClick={() => go("hex")}
       />
@@ -107,17 +135,7 @@ function Plot({ d, page }: { d: Tab; page: Page }) {
         </small>
       </div>
       <h3>{t("chart")}</h3>
-      <div className="hist">
-        {page.histogram?.map((n, i) => (
-          <div
-            title={hex(i, 2) + " · " + n}
-            key={i}
-            style={{
-              height: (n / Math.max(...(page.histogram ?? [1]))) * 100 + "%",
-            }}
-          />
-        ))}
-      </div>
+      <Histogram values={page.histogram} />
     </>
   );
 }
@@ -128,11 +146,12 @@ export function Charts({ d, map }: { d: Tab; map: boolean }) {
     [block, set] = useState(4096),
     [from, setFrom] = useState("0"),
     [to, setTo] = useState(d.size),
-    { job, page } = useJob(d, "entropy"),
     sections =
       d.structure?.regions ??
       d.structure?.sections.filter((s) => s.offset != null) ??
-      [];
+      [],
+    structural = map && sections.length > 0,
+    { job, page } = useJob(structural ? undefined : d, "entropy");
   const a = parseOffset(from, size),
     b = parseOffset(to, size + 1n),
     valid = a !== null && b !== null && a < b;
@@ -157,10 +176,23 @@ export function Charts({ d, map }: { d: Tab; map: boolean }) {
     <div className="scroll pad">
       <h2>{t(map ? "map" : "entropy")}</h2>
       <div className="tools bar">
-        <input value={from} onChange={(e) => setFrom(e.target.value)} />–
-        <input value={to} onChange={(e) => setTo(e.target.value)} />
+        <input
+          aria-label={t("start")}
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+        –
+        <input
+          aria-label={t("end")}
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+        />
         {(!map || !sections.length) && (
-          <select value={block} onChange={(e) => set(Number(e.target.value))}>
+          <select
+            aria-label={t("block")}
+            value={block}
+            onChange={(e) => set(Number(e.target.value))}
+          >
             {[256, 1024, 4096, 16384, 65536].map((v) => (
               <option value={v} key={v}>
                 {v} B
@@ -186,10 +218,10 @@ export function Charts({ d, map }: { d: Tab; map: boolean }) {
         <button title={t("prev")} onClick={() => zoom(-2)}>
           <ChevronLeft />
         </button>
-        <button title="−" onClick={() => zoom(-1)}>
+        <button title={t("zoomOut")} onClick={() => zoom(-1)}>
           <ZoomOut />
         </button>
-        <button title="+" onClick={() => zoom(1)}>
+        <button title={t("zoomIn")} onClick={() => zoom(1)}>
           <ZoomIn />
         </button>
         <button title={t("next")} onClick={() => zoom(2)}>
@@ -198,58 +230,62 @@ export function Charts({ d, map }: { d: Tab; map: boolean }) {
         <button onClick={() => go("hex")}>{t("hex")}</button>
       </div>
       {!valid && <p className="danger">{t("invalid")}</p>}
-      {map && sections.length > 0 && valid ? (
-        <>
-          <div className="map">
-            {sections.map((r, i) => {
-              const start = BigInt(String(r.offset)),
-                stop = start + BigInt(String(r.size));
-              if (stop <= a || start >= b) return null;
-              const ratio = (n: bigint) =>
-                Number((n * 100000n) / (b - a)) / 1000;
-              return (
+      {structural ? (
+        valid && (
+          <>
+            <div className="map">
+              {sections.map((r, i) => {
+                const start = BigInt(String(r.offset)),
+                  stop = start + BigInt(String(r.size));
+                if (stop <= a || start >= b) return null;
+                const ratio = (n: bigint) =>
+                  Number((n * 100000n) / (b - a)) / 1000;
+                return (
+                  <button
+                    key={i}
+                    className={
+                      "mapitem " +
+                      r.kind +
+                      " c" +
+                      (i % 5) +
+                      (start <= at && at < stop ? " active" : "")
+                    }
+                    title={
+                      r.name + " · 0x" + hex(start) + " · " + r.size + " B"
+                    }
+                    style={{
+                      left: ratio((start < a ? a : start) - a) + "%",
+                      width:
+                        ratio((stop > b ? b : stop) - (start < a ? a : start)) +
+                        "%",
+                    }}
+                    onClick={() => select(d.id, start, stop - 1n)}
+                    onDoubleClick={() => go("hex")}
+                  >
+                    {r.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="legend">
+              {sections.map((r, i) => (
                 <button
                   key={i}
-                  className={
-                    "mapitem " +
-                    r.kind +
-                    " c" +
-                    (i % 5) +
-                    (start <= at && at < stop ? " active" : "")
-                  }
-                  title={r.name + " · 0x" + hex(start) + " · " + r.size + " B"}
-                  style={{
-                    left: ratio((start < a ? a : start) - a) + "%",
-                    width:
-                      ratio((stop > b ? b : stop) - (start < a ? a : start)) +
-                      "%",
-                  }}
-                  onClick={() => select(d.id, start, stop - 1n)}
-                  onDoubleClick={() => go("hex")}
+                  className={String(r.kind) + " c" + (i % 5)}
+                  onClick={() => select(d.id, BigInt(String(r.offset)))}
                 >
-                  {r.name}
+                  {r.name} · {r.size} B
                 </button>
-              );
-            })}
-          </div>
-          <div className="legend">
-            {sections.map((r, i) => (
-              <button
-                key={i}
-                className={String(r.kind) + " c" + (i % 5)}
-                onClick={() => select(d.id, BigInt(String(r.offset)))}
-              >
-                {r.name} · {r.size} B
-              </button>
-            ))}
-            <small>· {t("unclassified")}</small>
-          </div>
-          <p>{d.structure?.warnings.join(" · ")}</p>
-        </>
+              ))}
+              <small>· {t("unclassified")}</small>
+            </div>
+            <p>{d.structure?.warnings.join(" · ")}</p>
+          </>
+        )
       ) : (
         <>
           <Progress job={job} />
-          {page ? (
+          {page && page.rows.length > 0 ? (
             <>
               <div className="stats">
                 {Object.entries(page.summary)

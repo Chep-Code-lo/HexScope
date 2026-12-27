@@ -27,9 +27,14 @@ fn main() -> tauri::Result<()> {
                 let paths = paths.clone();
                 let win = w.clone();
                 tauri::async_runtime::spawn(async move {
-                    match offload(move || state.many(paths)).await {
+                    let opener = state.clone();
+                    match offload(move || opener.many(paths)).await {
                         Ok(d) => {
-                            let _ = win.emit("opened", d);
+                            if win.emit("opened", &d).is_err() {
+                                for doc in d {
+                                    state.release(&doc.id);
+                                }
+                            }
                         }
                         Err(e) => {
                             let _ = win.emit("open-error", e);

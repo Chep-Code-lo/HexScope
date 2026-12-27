@@ -18,16 +18,24 @@ import {
   update,
   globalViews,
 } from "./stores/state";
-import { Inspector } from "./features/hex/Hex";
-import {
-  Notes,
-  Overview,
-  Structure,
-  Signature,
-  type StructView,
-} from "./features/Overview";
-import { Strings, Editors } from "./features/Inspection";
-import { Settings, Reports, NoteEditor, Other, Rules } from "./features/Manage";
+import type { StructView } from "./features/Overview";
+import { NoteEditor } from "./features/NoteEditor";
+const overview = () => import("./features/Overview");
+const management = () => import("./features/Manage");
+const inspection = () => import("./features/Inspection");
+const Inspector = lazy(async () => ({
+  default: (await import("./features/hex/Hex")).Inspector,
+}));
+const Notes = lazy(async () => ({ default: (await overview()).Notes }));
+const Overview = lazy(async () => ({ default: (await overview()).Overview }));
+const Structure = lazy(async () => ({ default: (await overview()).Structure }));
+const Signature = lazy(async () => ({ default: (await overview()).Signature }));
+const Strings = lazy(async () => ({ default: (await inspection()).Strings }));
+const Editors = lazy(async () => ({ default: (await inspection()).Editors }));
+const Settings = lazy(async () => ({ default: (await management()).Settings }));
+const Reports = lazy(async () => ({ default: (await management()).Reports }));
+const Other = lazy(async () => ({ default: (await management()).Other }));
+const Rules = lazy(async () => ({ default: (await management()).Rules }));
 const Diff = lazy(async () => ({
   default: (await import("./features/Diff")).Diff,
 }));
@@ -59,11 +67,17 @@ function App() {
         pending = false;
       }
     };
+    // A freshly opened handle is already validated during hydration. Recheck
+    // cached tabs immediately when switching back, even between timer ticks.
+    const tab = docs.getState().tabs.find((item) => item.id === activeId);
+    if (tab?.structure || tab?.notes) void validate();
     const timer = setInterval(() => void validate(), 3000);
+    document.addEventListener("visibilitychange", validate);
     window.addEventListener("focus", validate);
     return () => {
       live = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", validate);
       window.removeEventListener("focus", validate);
     };
   }, [activeId, stale]);
@@ -115,7 +129,16 @@ function App() {
     }
   }
   return (
-    <Shell inspector={d && !stale && <Inspector d={d} />}>
+    <Shell
+      inspector={
+        d &&
+        !stale && (
+          <Suspense fallback={<span role="status">{t("loading")}</span>}>
+            <Inspector key={d.id} d={d} />
+          </Suspense>
+        )
+      }
+    >
       <div
         className="pane"
         key={
@@ -133,7 +156,7 @@ function App() {
         </Suspense>
       </div>
       {d && (dialog === "note" || dialog.startsWith("edit:")) && (
-        <NoteEditor d={d} dialog={dialog} />
+        <NoteEditor key={dialog} d={d} dialog={dialog} />
       )}
     </Shell>
   );

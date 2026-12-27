@@ -1,12 +1,12 @@
 import {
   memo,
-  type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   useCallback,
   type KeyboardEvent,
+  type PointerEvent,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as Context from "@radix-ui/react-context-menu";
@@ -40,13 +40,14 @@ import type { Row } from "../../lib/types";
 const segment = 65536n;
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const max = (a: bigint, b: bigint) => (a > b ? a : b);
-const ascii = (b: number) =>
-  b >= 32 && b < 127 ? String.fromCharCode(b) : ".";
+const ascii = Array.from({ length: 256 }, (_, b) =>
+  b >= 32 && b < 127 ? String.fromCharCode(b) : ".",
+);
 type LineProps = {
-  id: string;
   off: bigint;
   size: bigint;
-  at: bigint;
+  cursor: bigint;
+  start: bigint;
   end: bigint;
   page?: { start: bigint; data: Uint8Array };
   bpr: number;
@@ -55,14 +56,14 @@ type LineProps = {
   upper: boolean;
   label: string;
   digits: number;
-  anchor: RefObject<bigint | null>;
 };
 const digits = Array.from({ length: 256 }, (_, i) => hex(i, 2));
+const lowercase = digits.map((v) => v.toLowerCase());
 const HexLine = memo(function HexLine({
-  id,
   off,
   size,
-  at,
+  cursor,
+  start,
   end,
   page,
   bpr,
@@ -71,18 +72,22 @@ const HexLine = memo(function HexLine({
   upper,
   label,
   digits: width,
-  anchor,
 }: LineProps) {
+  const bytes = upper ? digits : lowercase;
+  const base =
+    page && off >= page.start && off < page.start + BigInt(page.data.length)
+      ? Number(off - page.start)
+      : -1;
   const arr = Array.from({ length: bpr }, (_, i) => {
     const n = off + BigInt(i),
-      value = page?.data[Number(n - (page?.start ?? 0n))];
+      value = base < 0 ? undefined : page?.data[base + i];
     return {
-      n,
+      at: n < size ? String(n) : undefined,
       value,
       cls:
-        n === at
+        n === cursor
           ? "cursor"
-          : n >= min(at, end) && n <= max(at, end)
+          : n >= start && n <= end
             ? "selected"
             : value === 0
               ? "zero"
@@ -90,36 +95,16 @@ const HexLine = memo(function HexLine({
     };
   });
   function cell(i: number, isAscii: boolean) {
-    const { n, value, cls } = arr[i];
+    const { at, value, cls } = arr[i];
     return (
-      <span
-        key={i}
-        className={cls}
-        data-at={String(n)}
-        onPointerDown={(e) => {
-          if (n >= size || e.button !== 0) return;
-          e.currentTarget
-            .closest<HTMLElement>(".hexscroll")
-            ?.focus({ preventScroll: true });
-          anchor.current = e.shiftKey
-            ? (selection.getState()[id]?.end ?? 0n)
-            : n;
-          select(id, n, anchor.current);
-        }}
-        onPointerEnter={() => {
-          if (anchor.current !== null && n < size)
-            select(id, n, anchor.current);
-        }}
-      >
+      <span key={i} className={cls} data-at={at}>
         {value === undefined
-          ? n < size
+          ? at !== undefined
             ? "·"
             : " "
           : isAscii
-            ? ascii(value)
-            : upper
-              ? digits[value]
-              : digits[value].toLowerCase()}
+            ? ascii[value]
+            : bytes[value]}
       </span>
     );
   }
@@ -135,19 +120,33 @@ export function Inspector({ d }: { d: Tab }) {
   const t = useT(),
     { at, end } = selection((s) => s[d.id] ?? emptySelection),
     little = prefs((s) => s.little),
-    [data, set] = useState<Row>({});
+    [result, set] = useState<{
+      id: string;
+      at: bigint;
+      little: boolean;
+      data: Row;
+    }>(),
+    data =
+      result &&
+      result.id === d.id &&
+      result.at === at &&
+      result.little === little
+        ? result.data
+        : undefined;
   useEffect(() => {
     let live = true;
-    set({});
     if (d.size !== "0") {
       const timer = setTimeout(
         () =>
           void call("inspect", { id: d.id, offset: String(at), little })
             .then((r) => {
-              if (live) set(r);
+              if (live) set({ id: d.id, at, little, data: r });
             })
             .catch((e) => {
-              if (live) error(e);
+              if (live) {
+                set({ id: d.id, at, little, data: {} });
+                error(e);
+              }
             }),
         30,
       );
@@ -161,6 +160,7 @@ export function Inspector({ d }: { d: Tab }) {
     <section className="inspect scroll">
       <h3>{t("inspector")}</h3>
       <select
+        aria-label={t("endian")}
         value={little ? "le" : "be"}
         onChange={(e) => change({ little: e.target.value === "le" })}
       >
@@ -183,24 +183,39 @@ export function Inspector({ d }: { d: Tab }) {
           <code>{v ?? "N/A"}</code>
         </button>
       ))}
+      {d.size !== "0" && data === undefined && (
+        <p role="status">{t("loading")}</p>
+      )}
     </section>
   );
 }
-export function Hex({ d }: { d: Tab }) {
+export const Hex = memo(function Hex({ d }: { d: Tab }) {
   const t = useT(),
     id = d.id,
     size = BigInt(d.size),
     { at, end } = selection((s) => s[id] ?? emptySelection),
-    { bpr, upper, decimal, fontSize } = prefs(),
+    bpr = prefs((p) => p.bpr),
+    upper = prefs((p) => p.upper),
+    decimal = prefs((p) => p.decimal),
+    fontSize = prefs((p) => p.fontSize),
     b = BigInt(bpr),
     rows = (size + b - 1n) / b,
     dialog = ui((s) => s.dialog),
     job = jobs((s) => s.items[id + "search"]);
   const [base, setBase] = useState((at / b / segment) * segment),
-    [page, setPage] = useState<{ start: bigint; data: Uint8Array }>(),
+    [page, setPage] = useState<{
+      id: string;
+      start: bigint;
+      data: Uint8Array;
+    }>(),
     [q, setQ] = useState(""),
     [mode, setMode] = useState("hex"),
-    [match, setMatch] = useState({ index: 0, total: 0, limited: false }),
+    [match, setMatch] = useState<{
+      job: string;
+      index: number;
+      total: number;
+      limited: boolean;
+    }>(),
     [jump, setJump] = useState(""),
     [bad, setBad] = useState(false);
   const parent = useRef<HTMLDivElement>(null),
@@ -242,7 +257,7 @@ export function Hex({ d }: { d: Tab }) {
         .range(id, start, stop, size)
         .then((data) => {
           if (live) {
-            setPage({ start, data });
+            setPage({ id, start, data });
             if (stop < size)
               void cache.get(id, stop, size).catch(() => undefined);
           }
@@ -259,19 +274,55 @@ export function Hex({ d }: { d: Tab }) {
       anchor.current = null;
     };
     window.addEventListener("pointerup", up);
-    return () => window.removeEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("blur", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("blur", up);
+    };
   }, []);
+  function selectByte(e: PointerEvent<HTMLDivElement>) {
+    if (!(e.target instanceof HTMLElement) || e.target.dataset.at === undefined)
+      return;
+    const n = BigInt(e.target.dataset.at);
+    if (n < 0n || n >= size) return;
+    if (e.type === "pointerdown") {
+      if (e.button === 2 && (n < min(at, end) || n > max(at, end)))
+        select(id, n);
+      if (e.button !== 0) return;
+      e.currentTarget.focus({ preventScroll: true });
+      anchor.current = e.shiftKey ? end : n;
+    } else if (!(e.buttons & 1)) {
+      anchor.current = null;
+    }
+    if (anchor.current !== null && (at !== n || end !== anchor.current))
+      select(id, n, anchor.current);
+  }
   const previous = useRef(0);
+  useEffect(
+    () => () => {
+      previous.current++;
+    },
+    [id],
+  );
   const show = useCallback(
     async (job: string, index: number) => {
       const seq = ++previous.current;
-      const p = await call("page", { job, skip: index, take: 1 });
+      const p = await call("page", { job, skip: index, take: 1 }).catch((e) => {
+        if (
+          previous.current === seq &&
+          jobs.getState().items[id + "search"]?.id === job
+        )
+          error(e);
+      });
       if (
+        !p ||
         previous.current !== seq ||
         jobs.getState().items[id + "search"]?.id !== job
       )
         return;
-      setMatch({ index, total: p.total, limited: p.incomplete });
+      setMatch({ job, index, total: p.total, limited: p.incomplete });
       if (p.rows.length) {
         const n = BigInt(String(p.rows[0].offset));
         select(id, n, n + BigInt(String(p.summary.length)) - 1n);
@@ -281,7 +332,9 @@ export function Hex({ d }: { d: Tab }) {
   );
   const next = useCallback(
     (step: number) => {
-      if (match.total && job?.status === "Completed")
+      if (job?.status === "Completed" && match?.job !== job.id)
+        void show(job.id, 0).catch(error);
+      else if (match?.total && job?.status === "Completed")
         void show(
           job.id,
           (match.index + step + match.total) % match.total,
@@ -296,8 +349,10 @@ export function Hex({ d }: { d: Tab }) {
     return () => window.removeEventListener("findNext", nav);
   }, [next]);
   async function search() {
+    const seq = ++previous.current;
     const result = await run(id, "search", { text: q, hex: mode === "hex" });
-    if (result?.status === "Completed") await show(result.id, 0);
+    if (seq === previous.current && result?.status === "Completed")
+      await show(result.id, 0);
   }
   function move(n: bigint, extend = false) {
     if (n >= 0n && n < size) select(id, n, extend ? end : n);
@@ -322,17 +377,17 @@ export function Hex({ d }: { d: Tab }) {
   }
   async function copyRange(type: string) {
     const data = await cache.range(id, min(at, end), max(at, end) + 1n, size);
-    copy(
-      Array.from(data, (n) => (type === "hex" ? format(n, 2) : ascii(n))).join(
-        type === "hex" ? " " : "",
-      ),
-    );
+    const lookup = type === "hex" ? (upper ? digits : lowercase) : ascii;
+    copy(Array.from(data, (n) => lookup[n]).join(type === "hex" ? " " : ""));
   }
   function format(n: number | bigint, width: number) {
     const str = hex(n, width);
     return upper ? str : str.toLowerCase();
   }
   const position = (n: bigint) => (decimal ? String(n) : format(n, 8));
+  const labelWidth = Math.max(10, position(size).length + 2);
+  const low = min(at, end),
+    high = max(at, end);
   const action = (v: string) => ui.setState({ dialog: dialog === v ? "" : v });
   if (!size) return <div className="nothing">{t("empty")}</div>;
   return (
@@ -425,19 +480,24 @@ export function Hex({ d }: { d: Tab }) {
             void search().catch(error);
           }}
         >
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
+          <select
+            aria-label={t("encoding")}
+            value={mode}
+            onChange={(e) => setMode(e.target.value)}
+          >
             <option value="hex">Hex</option>
             <option value="ascii">ASCII / UTF-8</option>
           </select>
           <input
             autoFocus
             data-search
+            aria-label={t("find")}
             maxLength={4096}
             value={q}
             placeholder={t("find")}
             onChange={(e) => setQ(e.target.value)}
           />
-          <button disabled={!q}>
+          <button aria-label={t("find")} disabled={!q}>
             <Search />
           </button>
           <button type="button" title={t("prev")} onClick={() => next(-1)}>
@@ -446,10 +506,15 @@ export function Hex({ d }: { d: Tab }) {
           <button type="button" title={t("next")} onClick={() => next(1)}>
             <ArrowDown />
           </button>
-          {job?.status === "Completed"
+          {job?.status === "Completed" && match?.job === job.id
             ? `${match.total ? match.index + 1 : 0} / ${match.total}${match.limited ? "+" : ""}`
-            : job?.status}
-          <button type="button" className="icon" onClick={() => action("find")}>
+            : job && t(job.status)}
+          <button
+            type="button"
+            aria-label={t("close")}
+            className="icon"
+            onClick={() => action("find")}
+          >
             <X />
           </button>
         </form>
@@ -462,12 +527,14 @@ export function Hex({ d }: { d: Tab }) {
             role="grid"
             tabIndex={0}
             onKeyDown={key}
+            onPointerDown={selectByte}
+            onPointerOver={selectByte}
             aria-label={t("hex")}
           >
             <div className="hexrow head">
               <code
                 style={{
-                  width: Math.max(10, position(size).length + 2) + "ch",
+                  width: labelWidth + "ch",
                 }}
               >
                 Offset
@@ -480,23 +547,22 @@ export function Hex({ d }: { d: Tab }) {
             <div style={{ height: vr.getTotalSize(), position: "relative" }}>
               {items.map(({ index, start: y }) => {
                 const off = (base + BigInt(index)) * b,
-                  marked = off <= max(at, end) && off + b > min(at, end);
+                  marked = off <= high && off + b > low;
                 return (
                   <HexLine
                     key={index}
-                    id={id}
                     off={off}
                     size={size}
-                    at={marked ? at : -1n}
-                    end={marked ? end : -1n}
-                    page={page}
+                    cursor={at >= off && at < off + b ? at : -1n}
+                    start={marked ? max(low, off) : -1n}
+                    end={marked ? min(high, off + b - 1n) : -1n}
+                    page={page?.id === id ? page : undefined}
                     bpr={bpr}
                     height={height}
                     y={y}
                     upper={upper}
                     label={position(off)}
-                    digits={Math.max(10, position(size).length + 2)}
-                    anchor={anchor}
+                    digits={labelWidth}
                   />
                 );
               })}
@@ -522,4 +588,4 @@ export function Hex({ d }: { d: Tab }) {
       </Context.Root>
     </div>
   );
-}
+});

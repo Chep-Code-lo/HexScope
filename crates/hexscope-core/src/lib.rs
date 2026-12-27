@@ -62,8 +62,17 @@ pub fn now() -> String {
     timestamp(std::time::SystemTime::now())
 }
 pub fn timestamp(v: std::time::SystemTime) -> String {
-    time::OffsetDateTime::from(v)
-        .format(&time::format_description::well_known::Rfc3339)
+    // Filesystems can represent timestamps beyond the calendar supported by time.
+    let nanos = match v.duration_since(std::time::SystemTime::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(e) => -(e.duration().as_nanos() as i128),
+    };
+    time::OffsetDateTime::from_unix_timestamp_nanos(nanos)
+        .ok()
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
         .unwrap_or_default()
 }
 pub mod disasm;

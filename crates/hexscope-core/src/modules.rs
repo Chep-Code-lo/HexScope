@@ -18,6 +18,14 @@ pub struct Request<'a> {
     pub rules: &'a Mutex<Ruleset>,
 }
 impl Request<'_> {
+    fn check(&self) -> Result<()> {
+        self.control.check()?;
+        self.doc.check()?;
+        if let Some(other) = self.other {
+            other.check()?;
+        }
+        Ok(())
+    }
     fn at(&self, key: &str, default: u64) -> Result<u64> {
         self.options[key]
             .as_str()
@@ -48,11 +56,9 @@ impl Provider for Builtin {
         json!({"id":self.0,"name":self.1,"category":self.2,"version":env!("CARGO_PKG_VERSION"),"formats":"Any","capabilities":"Read-only · cancellable","status":"Available"})
     }
     fn execute(&self, r: &Request<'_>) -> Result<Output> {
-        r.control.check()?;
-        r.doc.check()?;
+        r.check()?;
         let out = (self.3)(r)?;
-        r.doc.check()?;
-        r.control.check()?;
+        r.check()?;
         Ok(out)
     }
 }

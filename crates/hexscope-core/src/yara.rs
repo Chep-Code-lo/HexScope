@@ -22,12 +22,13 @@ use yara_x_parser::{
 };
 const MAX_RULE: u64 = 256 * 1024;
 pub const MAX_SCAN: u64 = 64 * 1024 * 1024;
+#[derive(Clone)]
 struct Collection {
     info: Value,
     path: PathBuf,
     compiled: Arc<Rules>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Ruleset {
     items: Vec<Collection>,
     loaded: bool,

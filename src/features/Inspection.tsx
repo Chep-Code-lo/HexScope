@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { memo, useState, useMemo } from "react";
 import { ArrowRight, Bookmark, Play } from "lucide-react";
 import { useT } from "../lib/i18n";
 import { error, layout, prefs, run, ui, type Tab } from "../stores/state";
@@ -37,6 +37,7 @@ export function Strings({ d }: { d: Tab }) {
         }}
       >
         <select
+          aria-label={t("encoding")}
           value={opts.encoding}
           onChange={(e) => set({ ...opts, encoding: e.target.value })}
         >
@@ -59,6 +60,7 @@ export function Strings({ d }: { d: Tab }) {
         ))}
         <input
           data-search
+          aria-label={t("find")}
           placeholder={t("find")}
           maxLength={512}
           value={opts.text}
@@ -89,7 +91,16 @@ export function Strings({ d }: { d: Tab }) {
   );
 }
 const architectures = ["I386", "X86_64", "Arm", "Thumb", "Aarch64"];
-function Assembly({ d }: { d: Tab }) {
+const assemblyColumns = [
+  "bookmark",
+  "address",
+  "offset",
+  "bytes",
+  "mnemonic",
+  "operands",
+  "comment",
+];
+const Assembly = memo(function Assembly({ d }: { d: Tab }) {
   const t = useT(),
     s = d.structure,
     { at } = usePosition(d),
@@ -105,14 +116,25 @@ function Assembly({ d }: { d: Tab }) {
           (s && architectures.includes(s.arch) ? s.arch : ""),
       ),
     syntax = preferredSyntax || String(page?.summary.syntax ?? "Intel");
-  const rows = useMemo(
-    () =>
-      page?.rows.map((r) => {
-        const note = d.notes?.find((n) => n.offset === r.offset);
-        return { ...r, comment: note?.body ?? "", bookmark: note ? "◆" : "" };
-      }) ?? [],
-    [page, d.notes],
+  const boundaries = useMemo(
+    () => new Set(page?.rows.map((r) => String(r.offset))),
+    [page],
   );
+  const rows = useMemo(() => {
+    if (!page) return [];
+    const comments = new Map<string, string>();
+    for (const note of d.notes ?? []) {
+      if (!comments.has(note.offset)) comments.set(note.offset, note.body);
+    }
+    return page.rows.map((r) => {
+      const note = comments.get(String(r.offset));
+      return {
+        ...r,
+        comment: note ?? "",
+        bookmark: note !== undefined ? "◆" : "",
+      };
+    });
+  }, [page, d.notes]);
   function decode(start: bigint, style = syntax, cpu = arch) {
     try {
       const sections = s?.sections.filter(
@@ -162,6 +184,7 @@ function Assembly({ d }: { d: Tab }) {
     <div className="pane">
       <div className="tools bar">
         <select
+          aria-label={t("Architecture")}
           value={manual || arch}
           onChange={(e) => {
             set(e.target.value);
@@ -180,6 +203,7 @@ function Assembly({ d }: { d: Tab }) {
         </select>
         {["I386", "X86_64"].includes(arch) && (
           <select
+            aria-label={t("syntax")}
             value={syntax}
             onChange={(e) => {
               syntaxSet(e.target.value);
@@ -219,38 +243,26 @@ function Assembly({ d }: { d: Tab }) {
         {t("linear")} {page && !page.summary.mapped && " · " + t("rawAddress")}
       </small>
       <Progress job={job} />
-      {page &&
-        rows.length > 0 &&
-        !page.rows.some((r) => String(r.offset) === String(at)) && (
-          <small className="warn">{t("unknownRange")}</small>
-        )}
+      {page && rows.length > 0 && !boundaries.has(String(at)) && (
+        <small className="warn">{t("unknownRange")}</small>
+      )}
       <Table
         rows={rows}
         d={d}
-        columns={[
-          "bookmark",
-          "address",
-          "offset",
-          "bytes",
-          "mnemonic",
-          "operands",
-          "comment",
-        ]}
+        columns={assemblyColumns}
         onRow={pick}
         tools={page && <Export d={d} table="asm" />}
       />
-      {row && learn && page && (
+      {row && learn && page && String(row.offset) === String(at) && (
         <Lessons row={row} arch={arch} syntax={syntax} />
       )}
     </div>
   );
-}
+});
 export function Editors({ d, view }: { d: Tab; view: string }) {
-  const { split, ratio } = layout(),
+  const split = layout((s) => s.split),
+    ratio = layout((s) => s.ratio),
     vertical = split === "vertical";
-  useEffect(() => {
-    if (!["hex", "asm"].includes(view)) ui.setState({ dialog: "" });
-  }, [view]);
   if (split === "none")
     return view === "hex" ? <Hex d={d} /> : <Assembly d={d} />;
   return (

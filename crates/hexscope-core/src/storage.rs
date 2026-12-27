@@ -10,6 +10,31 @@ pub struct Store {
     pub db: Connection,
     pub workspace: String,
 }
+
+// Older sessions may contain only file keys. All present fields must still
+// have the wire types the renderer expects before it can restore or save them.
+fn valid_session(value: &Value) -> bool {
+    value["tabs"].as_array().is_some_and(|tabs| {
+        tabs.iter().all(|tab| {
+            tab["key"].as_str().is_some_and(|key| !key.is_empty())
+                && tab.get("view").is_none_or(Value::is_string)
+                && tab.get("offset").is_none_or(|v| {
+                    v.as_str()
+                        .is_some_and(|offset| crate::offset(offset).is_ok())
+                })
+        })
+    }) && value.get("active").is_none_or(Value::is_string)
+        && value.get("layout").is_none_or(|layout| {
+            layout.is_object()
+                && ["side", "right", "bottom", "ratio"]
+                    .into_iter()
+                    .all(|key| layout.get(key).is_none_or(Value::is_number))
+                && layout.get("split").is_none_or(|split| {
+                    matches!(split.as_str(), Some("none" | "horizontal" | "vertical"))
+                })
+        })
+}
+
 fn rows(db: &Connection, query: &str, args: impl Params) -> Result<Vec<Value>> {
     let mut stmt = db.prepare_cached(query)?;
     let names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
@@ -50,8 +75,10 @@ impl Store {
         Ok(Self { db, workspace })
     }
     pub fn settings(&self) -> Result<Value> {
-        let text: String = self
-            .db
+        Self::settings_from(&self.db)
+    }
+    fn settings_from(db: &Connection) -> Result<Value> {
+        let text: String = db
             .query_row(
                 "SELECT value FROM application_settings WHERE key='prefs'",
                 [],
@@ -90,29 +117,62 @@ impl Store {
         Ok(())
     }
     pub fn register(&mut self, doc: &mut Document) -> Result<()> {
+        self.register_many(std::slice::from_mut(doc))
+    }
+    pub fn register_many(&mut self, docs: &mut [Document]) -> Result<()> {
+        if docs.is_empty() {
+            return Ok(());
+        }
         let recent = self.settings()?["recent"] != false;
         let tx = self.db.transaction()?;
-        let m = &mut doc.info;
-        let old: Option<(String, String, String)> = tx
-            .query_row(
-                "SELECT id,size,modified FROM workspace_files WHERE workspace=? AND path=?",
-                params![self.workspace, m.path],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        if let Some((key, size, modified)) = old {
-            m.key = key;
-            m.changed = size != m.size || modified != m.modified
+        // Do not expose newly resolved workspace keys before the whole batch commits.
+        let mut resolved = Vec::with_capacity(docs.len());
+        for doc in docs.iter() {
+            let m = &doc.info;
+            let old: Option<(String, String, String)> = tx
+                .prepare_cached(
+                    "SELECT id,size,modified FROM workspace_files WHERE workspace=? AND path=?",
+                )?
+                .query_row(params![self.workspace, m.path], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            let prior = if let Some((key, size, modified)) = old {
+                let changed = size != m.size || modified != m.modified;
+                if changed {
+                    tx.prepare_cached("UPDATE workspace_files SET size=?, modified=? WHERE id=?")?
+                        .execute(params![m.size, m.modified, key])?;
+                }
+                Some((key, changed))
+            } else {
+                tx.prepare_cached("INSERT INTO workspace_files VALUES(?,?,?,?,?,?)")?
+                    .execute(params![
+                        m.key,
+                        self.workspace,
+                        m.path,
+                        m.name,
+                        m.size,
+                        m.modified
+                    ])?;
+                None
+            };
+            if recent {
+                let key = prior.as_ref().map_or(&m.key, |(key, _)| key);
+                tx.prepare_cached("INSERT OR REPLACE INTO recent_files VALUES(?,?)")?
+                    .execute(params![key, now()])?;
+            }
+            resolved.push(prior);
         }
-        tx.execute("INSERT INTO workspace_files VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size=excluded.size,modified=excluded.modified",params![m.key,self.workspace,m.path,m.name,m.size,m.modified])?;
         if recent {
-            tx.execute(
-                "INSERT OR REPLACE INTO recent_files VALUES(?,?)",
-                params![m.key, now()],
-            )?;
             tx.execute("DELETE FROM recent_files WHERE file IN (SELECT file FROM recent_files ORDER BY opened DESC LIMIT -1 OFFSET 100)",[])?;
         }
         tx.commit()?;
+        for (doc, prior) in docs.iter_mut().zip(resolved) {
+            if let Some((key, changed)) = prior {
+                doc.info.key = key;
+                doc.info.changed = changed;
+            }
+        }
         Ok(())
     }
     pub fn path(&self, key: &str) -> Result<PathBuf> {
@@ -127,42 +187,59 @@ impl Store {
             .ok_or(Error::FileNotFound)
     }
     pub fn boot(&self) -> Result<Value> {
+        Self::boot_from(&self.db, &self.workspace)
+    }
+    fn boot_from(db: &Connection, workspace: &str) -> Result<Value> {
         let recent = rows(
-            &self.db,
+            db,
             "SELECT id,name,path FROM workspace_files JOIN recent_files ON file=id WHERE workspace=? ORDER BY opened DESC LIMIT 24",
-            [&self.workspace],
+            [workspace],
         )?;
         let spaces = rows(
-            &self.db,
+            db,
             "SELECT id,name FROM workspaces WHERE id!='default' ORDER BY updated DESC LIMIT 100",
             [],
         )?;
-        let name: String = self.db.query_row(
-            "SELECT name FROM workspaces WHERE id=?",
-            [&self.workspace],
-            |r| r.get(0),
-        )?;
-        let s: Option<String> = self
-            .db
+        let name: String =
+            db.query_row("SELECT name FROM workspaces WHERE id=?", [workspace], |r| {
+                r.get(0)
+            })?;
+        let s: Option<String> = db
             .query_row(
                 "SELECT data FROM sessions WHERE workspace=?",
-                [&self.workspace],
+                [workspace],
                 |r| r.get(0),
             )
             .optional()?;
         let session = s.map(|v| serde_json::from_str::<Value>(&v)).transpose()?;
+        if session.as_ref().is_some_and(|v| !valid_session(v)) {
+            return Err(Error::InvalidFormat("invalid workspace session".into()));
+        }
         Ok(
-            json!({"recent":recent,"spaces":spaces,"workspace":{"id":self.workspace,"name":name},"settings":self.settings()?,"session":session}),
+            json!({"recent":recent,"spaces":spaces,"workspace":{"id":workspace,"name":name},"settings":Self::settings_from(db)?,"session":session}),
         )
     }
     pub fn session(&self, workspace: &str, v: Value) -> Result<()> {
-        if workspace != self.workspace || v.to_string().len() > 65536 {
+        if workspace != self.workspace || !valid_session(&v) {
             return Err(Error::InvalidRange);
         }
-        self.db.execute(
-            "INSERT OR REPLACE INTO sessions VALUES(?,?)",
-            params![workspace, v.to_string()],
-        )?;
+        let data = v.to_string();
+        if data.len() > 65536 {
+            return Err(Error::InvalidRange);
+        }
+        // Reject foreign file keys in one statement, without a query per tab.
+        if self.db.execute(
+            "INSERT OR REPLACE INTO sessions
+             SELECT ?1, ?2 WHERE NOT EXISTS (
+                SELECT 1 FROM json_each(?2, '$.tabs') AS tab
+                LEFT JOIN workspace_files f ON f.id = tab.value ->> '$.key' AND f.workspace = ?1
+                WHERE f.id IS NULL
+             )",
+            params![workspace, data],
+        )? != 1
+        {
+            return Err(Error::InvalidRange);
+        }
         Ok(())
     }
     pub fn action(&mut self, action: &str, v: &str) -> Result<Value> {
@@ -205,9 +282,12 @@ impl Store {
             "INSERT OR REPLACE INTO application_settings VALUES('workspace',?)",
             [&key],
         )?;
+        // If the target session is unreadable, keep both the active workspace
+        // and the persisted startup preference on their original value.
+        let boot = Self::boot_from(&tx, &key)?;
         tx.commit()?;
         self.workspace = key;
-        self.boot()
+        Ok(boot)
     }
     pub fn notes(
         &self,
@@ -217,6 +297,17 @@ impl Store {
     ) -> Result<Vec<Value>> {
         let key = &d.info.key;
         let stamp = format!("{}:{}", d.info.size, d.info.modified);
+        if change.is_some() && remove.is_some() {
+            return Err(Error::InvalidRange);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspace_files WHERE id=? AND workspace=? AND size=? AND modified=?)",
+            params![key, self.workspace, d.info.size, d.info.modified],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::FileChanged);
+        }
         if let Some(n) = change {
             let text = |k: &str| n[k].as_str().unwrap_or_default();
             let at = crate::offset(text("offset"))?;
@@ -231,7 +322,7 @@ impl Store {
                 return Err(Error::InvalidRange);
             }
             if text("id").is_empty()
-                && self.db.query_row(
+                && tx.query_row(
                     "SELECT COUNT(*) FROM bookmarks WHERE file=? AND stamp=?",
                     params![key, stamp],
                     |r| r.get::<_, i64>(0),
@@ -239,23 +330,41 @@ impl Store {
             {
                 return Err(Error::Limit("2,000 bookmarks per file version".into()));
             }
-            let k = if text("id").is_empty() {
-                id()
-            } else {
-                text("id").into()
-            };
-            self.db.execute("INSERT INTO bookmarks VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,color=excluded.color WHERE file=excluded.file AND stamp=excluded.stamp",params![k,key,stamp,at.to_string(),len.to_string(),text("body"),text("color")])?;
+            if text("id").is_empty() {
+                tx.execute(
+                    "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,?)",
+                    params![
+                        id(),
+                        key,
+                        stamp,
+                        at.to_string(),
+                        len.to_string(),
+                        text("body"),
+                        text("color")
+                    ],
+                )?;
+            } else if tx.execute(
+                "UPDATE bookmarks SET body=?, color=? WHERE id=? AND file=? AND stamp=?",
+                params![text("body"), text("color"), text("id"), key, stamp],
+            )? != 1
+            {
+                return Err(Error::InvalidRange);
+            }
         }
-        if let Some(k) = remove {
-            self.db.execute(
-                "DELETE FROM bookmarks WHERE file=? AND id=?",
-                params![key, k],
-            )?;
+        if let Some(k) = remove
+            && tx.execute(
+                "DELETE FROM bookmarks WHERE file=? AND stamp=? AND id=?",
+                params![key, stamp, k],
+            )? != 1
+        {
+            return Err(Error::InvalidRange);
         }
-        rows(
-            &self.db,
+        let result = rows(
+            &tx,
             "SELECT id,offset,length,body,color FROM bookmarks WHERE file=? AND stamp=? ORDER BY CAST(offset AS INTEGER) LIMIT 2000",
             params![key, stamp],
-        )
+        )?;
+        tx.commit()?;
+        Ok(result)
     }
 }

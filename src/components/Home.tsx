@@ -106,7 +106,7 @@ function Chip() {
 }
 export function Recent({ spaces = false }: { spaces?: boolean }) {
   const t = useT(),
-    { recent, spaces: list } = library();
+    list = library((s) => (spaces ? s.spaces : s.recent));
   return (
     <div className="recent">
       <h3>
@@ -120,7 +120,7 @@ export function Recent({ spaces = false }: { spaces?: boolean }) {
           <ArrowUpRight />
         </button>
       </h3>
-      {(spaces ? list : recent).length === 0 ? (
+      {list.length === 0 ? (
         <div className="nothing">
           {spaces ? <FolderKanban /> : <File />}
           <strong>{t(spaces ? "emptySpaces" : "emptyFiles")}</strong>
@@ -128,26 +128,26 @@ export function Recent({ spaces = false }: { spaces?: boolean }) {
         </div>
       ) : (
         <div className="list">
-          {spaces
-            ? list.map((w) => (
-                <button key={w.id} onClick={() => void space("open", w.id)}>
-                  <FolderKanban />
-                  {w.name}
-                </button>
-              ))
-            : recent.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => void open(false, r.id)}
-                  title={r.path}
-                >
-                  <File />
-                  <span>
-                    {r.name}
-                    <small>{r.path}</small>
-                  </span>
-                </button>
-              ))}
+          {list.map((item) =>
+            "path" in item && typeof item.path === "string" ? (
+              <button
+                key={item.id}
+                onClick={() => void open(false, item.id)}
+                title={item.path}
+              >
+                <File />
+                <span>
+                  {item.name}
+                  <small>{item.path}</small>
+                </span>
+              </button>
+            ) : (
+              <button key={item.id} onClick={() => void space("open", item.id)}>
+                <FolderKanban />
+                {item.name}
+              </button>
+            ),
+          )}
         </div>
       )}
     </div>

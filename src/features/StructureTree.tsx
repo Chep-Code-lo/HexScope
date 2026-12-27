@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight, Copy, CornerDownRight } from "lucide-react";
 import { useT } from "../lib/i18n";
 import { copy, select, go, type Tab } from "../stores/state";
 import type { Row } from "../lib/types";
 import { hex } from "../lib/ipc";
+import { rowRange } from "../lib/rowRange";
 type Node = { name: string; row?: Row; count?: number };
 export function StructureTree({
   d,
@@ -20,15 +21,16 @@ export function StructureTree({
   const t = useT(),
     [expanded, set] = useState<Set<string>>(new Set()),
     [query, filter] = useState(""),
+    needle = useDeferredValue(query.toLowerCase()),
     [selected, pick] = useState<Row>(),
     parent = useRef<HTMLDivElement>(null);
-  const nodes = useMemo(() => {
+  const groups = useMemo(() => {
     const groups = new Map<string, Row[]>();
     for (const row of rows) {
       if (
-        query &&
+        needle &&
         !Object.values(row).some((v) =>
-          String(v).toLowerCase().includes(query.toLowerCase()),
+          String(v).toLowerCase().includes(needle),
         )
       )
         continue;
@@ -41,10 +43,13 @@ export function StructureTree({
       list.push(row);
       groups.set(key, list);
     }
+    return groups;
+  }, [rows, needle, d.name, view]);
+  const nodes = useMemo(() => {
     const nodes: Node[] = [];
     for (const [key, list] of groups) {
       nodes.push({ name: key, count: list.length });
-      if (expanded.has(key) || query)
+      if (expanded.has(key) || needle)
         for (const row of list)
           nodes.push({
             name: String(
@@ -54,7 +59,7 @@ export function StructureTree({
           });
     }
     return nodes;
-  }, [rows, query, expanded, d.name, view]);
+  }, [groups, expanded, needle]);
   const vr = useVirtualizer({
     count: nodes.length,
     getScrollElement: () => parent.current,
@@ -71,22 +76,21 @@ export function StructureTree({
     }
     pick(r);
     onRow(r);
-    if (r.offset != null) {
-      const at = BigInt(String(r.offset)),
-        size = BigInt(String(r.size ?? 1));
-      if (at < BigInt(d.size))
-        select(
-          d.id,
-          at,
-          size && at + size <= BigInt(d.size) ? at + size - 1n : at,
-        );
-    }
+    const range = rowRange(r, d.size);
+    if (range) select(d.id, range.start, range.end);
+  }
+  function jump(row: Row) {
+    const range = rowRange(row, d.size);
+    if (!range) return;
+    select(d.id, range.start, range.end);
+    go("hex");
   }
   return (
     <div className="pane">
       <div className="tools bar">
         <input
           data-search
+          aria-label={t("find")}
           placeholder={t("find")}
           value={query}
           onChange={(e) => filter(e.target.value)}
@@ -97,8 +101,8 @@ export function StructureTree({
             {t("copyRow")}
           </button>
         )}
-        {selected?.offset != null && (
-          <button onClick={() => go("hex")}>
+        {selected && rowRange(selected, d.size) && (
+          <button onClick={() => jump(selected)}>
             <CornerDownRight />
             {t("hex")}
           </button>
@@ -110,10 +114,11 @@ export function StructureTree({
           {vr.getVirtualItems().map((item) => {
             const n = nodes[item.index],
               r = n.row,
-              open = !!query || expanded.has(n.name);
+              open = !!needle || expanded.has(n.name);
             return (
               <button
                 role="treeitem"
+                aria-selected={r ? selected === r : undefined}
                 aria-level={r ? 2 : 1}
                 aria-expanded={r ? undefined : open}
                 key={item.index}
@@ -125,7 +130,7 @@ export function StructureTree({
                 style={{ top: item.start }}
                 onClick={() => choose(n)}
                 onDoubleClick={() => {
-                  if (r?.offset != null) go("hex");
+                  if (r) jump(r);
                 }}
               >
                 {!r && (open ? <ChevronDown /> : <ChevronRight />)}

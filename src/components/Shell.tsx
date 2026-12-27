@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useRef,
   useState,
@@ -71,7 +72,7 @@ import {
   layout,
   open,
   prefs,
-  restore,
+  initialize,
   saveSession,
   ui,
   useCurrent,
@@ -81,7 +82,7 @@ import {
 } from "../stores/state";
 import { call, native, size } from "../lib/ipc";
 import type { Doc } from "../lib/types";
-import { useT } from "../lib/i18n";
+import { translate, useT } from "../lib/i18n";
 import logo from "../assets/mark.svg";
 import { Keys } from "./Home";
 export const groups: [string, [string, LucideIcon][]][] = [
@@ -151,16 +152,30 @@ function toggle(key: keyof typeof widths) {
   if (v) saved[key] = v;
   layout.setState({ [key]: v ? 0 : saved[key] });
 }
+let stopDrag: (() => void) | undefined;
 export function drag(e: PointerEvent, apply: (x: number, y: number) => void) {
   e.preventDefault();
-  const move = (v: globalThis.PointerEvent) =>
-    apply(v.clientX - e.clientX, v.clientY - e.clientY);
+  stopDrag?.();
+  const { clientX, clientY, pointerId } = e;
+  const move = (v: globalThis.PointerEvent) => {
+    if (v.pointerId === pointerId)
+      apply(v.clientX - clientX, v.clientY - clientY);
+  };
+  const end = (v: globalThis.PointerEvent) => {
+    if (v.pointerId === pointerId) stopDrag?.();
+  };
+  const stop = () => {
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", end);
+    document.removeEventListener("pointercancel", end);
+    window.removeEventListener("blur", stop);
+    stopDrag = undefined;
+  };
+  stopDrag = stop;
   document.addEventListener("pointermove", move);
-  document.addEventListener(
-    "pointerup",
-    () => document.removeEventListener("pointermove", move),
-    { once: true },
-  );
+  document.addEventListener("pointerup", end);
+  document.addEventListener("pointercancel", end);
+  window.addEventListener("blur", stopDrag);
 }
 function Grip({ name }: { name: keyof typeof widths }) {
   const v = layout((s) => s[name]);
@@ -184,10 +199,15 @@ function Grip({ name }: { name: keyof typeof widths }) {
     />
   );
 }
-function Sidebar() {
+const Sidebar = memo(function Sidebar() {
   const t = useT(),
     view = docs((s) => s.screen),
-    doc = useCurrent(),
+    hasDocument = docs((s) => !!s.active),
+    generic = docs(
+      (s) =>
+        s.tabs.find((tab) => tab.id === s.active)?.structure?.format ===
+        "Binary",
+    ),
     [fold, set] = useState<string[]>([]);
   return (
     <nav>
@@ -205,6 +225,7 @@ function Sidebar() {
         <section key={key}>
           <button
             className="group"
+            aria-expanded={!fold.includes(key)}
             onClick={() =>
               set(
                 fold.includes(key)
@@ -219,9 +240,9 @@ function Sidebar() {
           {!fold.includes(key) &&
             items.map(([k, I]) => {
               const reason =
-                !doc && !globalViews.includes(k)
+                !hasDocument && !globalViews.includes(k)
                   ? "need"
-                  : doc?.structure?.format === "Binary" &&
+                  : generic &&
                       [
                         "headers",
                         "sections",
@@ -235,6 +256,7 @@ function Sidebar() {
               return (
                 <button
                   title={reason ? t(reason) : t(k)}
+                  aria-current={view === k ? "page" : undefined}
                   disabled={!!reason}
                   key={k}
                   className={"navitem " + (view === k ? "on" : "")}
@@ -250,16 +272,16 @@ function Sidebar() {
       ))}
     </nav>
   );
-}
+});
 function Count() {
   const n = docs((s) => s.tabs.length);
   return <small className="ml-auto">{n}</small>;
 }
-function Title() {
+const Title = memo(function Title() {
   const t = useT();
   return (
     <header data-tauri-drag-region>
-      <img src={logo} />
+      <img alt="" src={logo} />
       HexScope<span className="ver">v0.1.0</span>
       <button
         className="search"
@@ -304,8 +326,8 @@ function Title() {
       </div>
     </header>
   );
-}
-function Tabs() {
+});
+const Tabs = memo(function Tabs() {
   const t = useT(),
     { screen, tabs, active } = docs(),
     split = layout((s) => s.split);
@@ -362,7 +384,7 @@ function Tabs() {
       </button>
     </div>
   );
-}
+});
 function Jobs() {
   const items = jobs((s) => s.items),
     t = useT();
@@ -401,6 +423,7 @@ export function Modal({
   children: ReactNode;
   dismiss: () => void;
 }) {
+  const t = useT();
   return (
     <Dialog.Root
       open
@@ -412,7 +435,7 @@ export function Modal({
         <Dialog.Overlay className="overlay" />
         <Dialog.Content aria-describedby={undefined} className="modal">
           <Dialog.Title>{title}</Dialog.Title>
-          <Dialog.Close className="icon">
+          <Dialog.Close aria-label={t("close")} className="icon">
             <X />
           </Dialog.Close>
           {children}
@@ -439,6 +462,7 @@ function Palette() {
     <Modal title={t("palette")} dismiss={() => ui.setState({ dialog: "" })}>
       <input
         autoFocus
+        aria-label={t("command")}
         value={q}
         onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => {
@@ -461,38 +485,55 @@ function Palette() {
 function useLifecycle() {
   useEffect(() => {
     const clean: (() => void)[] = [];
+    let live = true;
     if (native) {
       const win = getCurrentWindow();
-      void call("boot")
-        .then((b) => {
-          if (!b.settings.restore) b.session = null;
-          return restore(b);
-        })
-        .then(() => call("initial"))
-        .then(add)
-        .catch(error);
-      void win
-        .listen<Doc[]>("opened", (e) => void add(e.payload).catch(error))
-        .then((f) => clean.push(f));
-      void win
-        .listen<string>("open-error", (e) => error(e.payload))
-        .then((f) => clean.push(f));
-      void win
-        .onDragDropEvent((e) =>
-          ui.setState({ drag: ["enter", "over"].includes(e.payload.type) }),
-        )
-        .then((f) => clean.push(f));
-      void win
-        .onCloseRequested(async (e) => {
+      let closing = false;
+      const listen = (subscription: Promise<() => void>) => {
+        void subscription
+          .then((unlisten) => {
+            if (live) clean.push(unlisten);
+            else unlisten();
+          })
+          .catch((e) => {
+            if (live) error(e);
+          });
+      };
+      void initialize(() => live).catch(error);
+      listen(
+        win.listen<Doc[]>("opened", (e) => void add(e.payload).catch(error)),
+      );
+      listen(win.listen<string>("open-error", (e) => error(e.payload)));
+      listen(
+        win.onDragDropEvent((e) => {
+          const drag = ["enter", "over"].includes(e.payload.type);
+          if (drag !== ui.getState().drag) ui.setState({ drag });
+        }),
+      );
+      listen(
+        win.onCloseRequested(async (e) => {
           e.preventDefault();
+          if (!live || closing) return;
+          closing = true;
           try {
             await saveSession();
+            if (!live) return;
+            const { dialog } = ui.getState();
+            if (
+              docs.getState().active &&
+              (dialog === "note" || dialog.startsWith("edit:"))
+            ) {
+              closing = false;
+              error(translate("noteBeforeClose", prefs.getState().lang));
+              return;
+            }
+            await win.destroy();
           } catch (err) {
+            closing = false;
             error(err);
           }
-          await win.destroy();
-        })
-        .then((f) => clean.push(f));
+        }),
+      );
     }
     function key(e: KeyboardEvent) {
       const k = e.key.toLowerCase(),
@@ -552,6 +593,8 @@ function useLifecycle() {
     }
     window.addEventListener("keydown", key);
     return () => {
+      live = false;
+      stopDrag?.();
       clean.forEach((f) => f());
       window.removeEventListener("keydown", key);
     };
@@ -599,6 +642,21 @@ export function Shell({
     el.style.setProperty("--mono", `"${p.font}",monospace`);
     el.style.setProperty("--fs", p.fontSize + "px");
     el.style.setProperty("--accent", p.accent);
+    if (/^#[0-9a-f]{6}$/i.test(p.accent)) {
+      // The two WCAG contrast ratios against black and white meet at L ≈ 0.179.
+      const linear = (at: number) => {
+        const v = parseInt(p.accent.slice(at, at + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      };
+      const luminance =
+        0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
+      el.style.setProperty(
+        "--on-accent",
+        luminance > 0.179 ? "black" : "white",
+      );
+    } else {
+      el.style.removeProperty("--on-accent");
+    }
   }, [p]);
   return (
     <div className="shell">

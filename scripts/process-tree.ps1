@@ -9,6 +9,8 @@ function Get-HexScopeTreeSample([int]$RootProcessId) {
   $processes = Get-Process -Id $ids -ErrorAction SilentlyContinue
   [PSCustomObject]@{
     Count = $processes.Count
+    Handles = ($processes | Measure-Object -Property HandleCount -Sum).Sum
+    Threads = ($processes | ForEach-Object { $_.Threads.Count } | Measure-Object -Sum).Sum
     WorkingSetMiB = [math]::Round(($processes | Measure-Object -Property WorkingSet64 -Sum).Sum / 1MB, 2)
     PrivateMiB = [math]::Round(($processes | Measure-Object -Property PrivateMemorySize64 -Sum).Sum / 1MB, 2)
     CPU = ($processes | Measure-Object -Property CPU -Sum).Sum

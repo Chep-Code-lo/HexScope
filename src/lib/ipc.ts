@@ -34,7 +34,7 @@ type Commands = {
   save_session: [{ workspace: string; value: Session }, void];
   workspace: [{ action: string; value: string }, Boot];
   notes: [{ id: string; change?: Note; remove?: string }, Note[]];
-  rules: [{ action: string; id?: string; rule?: string }, Rule[]];
+  rules: [{ action: string; id?: string; rule?: string }, Rule[] | null];
   report: [
     {
       id: string;

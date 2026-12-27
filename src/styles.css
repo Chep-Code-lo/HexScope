@@ -15,7 +15,8 @@
   --teal: #2dd4bf;
   --fg: #e6edf3;
   --sub: #9ba8ba;
-  --muted: #8290a5;
+  --muted: #92a1b7;
+  --on-accent: #071420;
   --ok: #34d399;
   --warn: #fbbf24;
   --error: #f87171;
@@ -31,6 +32,7 @@
   font-variant-numeric: tabular-nums;
 }
 :root[data-theme="light"] {
+  --on-accent: white;
   color-scheme: light;
   --bg: #f9fafc;
   --sidebar: #f0f3f7;
@@ -102,15 +104,13 @@ button.on {
 button.primary {
   background: var(--accent);
   border-color: transparent;
-  color: #071420;
+  color: var(--on-accent);
   font-weight: 650;
 }
-button.primary:hover {
-  background: color-mix(in srgb, var(--accent), white 15%);
-  color: #071420;
-}
-[data-theme="light"] button.primary {
-  color: white;
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--on-accent);
 }
 svg {
   width: 16px;
@@ -820,6 +820,7 @@ pre {
 }
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] {
+    --on-accent: white;
     color-scheme: light;
     --bg: #f9fafc;
     --sidebar: #f0f3f7;

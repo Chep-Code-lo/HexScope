@@ -17,3 +17,6 @@ parking_lot.workspace = true
 tokio = { version = "1", features = ["sync", "rt"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

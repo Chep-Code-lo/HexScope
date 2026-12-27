@@ -1,5 +1,33 @@
 import { prefs } from "../stores/state";
 const words = {
+  syntax: ["Syntax", "Cú pháp"],
+  endian: ["Byte order", "Thứ tự byte"],
+  format: ["Format", "Định dạng"],
+  compareWith: ["Compare with", "So sánh với"],
+  zoomIn: ["Zoom in", "Phóng to"],
+  zoomOut: ["Zoom out", "Thu nhỏ"],
+  noteBeforeClose: [
+    "Save or dismiss the note before closing HexScope.",
+    "Hãy lưu hoặc đóng ghi chú trước khi thoát HexScope.",
+  ],
+  timeout: ["Scan timed out", "Quét quá thời gian"],
+  cancelPending: [
+    "Cancellation requested. The current engine call may finish first.",
+    "Đã yêu cầu hủy. Có thể cần đợi engine hoàn tất lượt quét hiện tại.",
+  ],
+  partialExport: [
+    "Some selected results are missing or still running. The report will mark them as incomplete.",
+    "Một số kết quả chưa có hoặc đang chạy. Báo cáo sẽ đánh dấu các phần chưa đầy đủ.",
+  ],
+  missingTable: [
+    "Complete this analysis before exporting the table.",
+    "Hãy hoàn tất phân tích trước khi xuất bảng này.",
+  ],
+  reportTable: ["Table to export", "Bảng cần xuất"],
+  scanHint: [
+    "A running scan may take until the next engine check or timeout to stop.",
+    "Khi hủy, lượt quét đang chạy có thể cần đợi đến lần kiểm tra tiếp theo hoặc hết thời gian.",
+  ],
   register: ["register", "thanh ghi"],
   registers: ["Explicit registers", "Thanh ghi trong toán hạng"],
   memory: ["memory", "bộ nhớ"],

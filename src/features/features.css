@@ -64,6 +64,7 @@
 }
 .datagrid {
   display: grid;
+  grid-template-columns: var(--table-columns);
   min-width: 100%;
   width: max-content;
   align-items: stretch;

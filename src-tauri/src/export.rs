@@ -13,14 +13,27 @@ pub async fn report(
     table: String,
 ) -> Result<bool, String> {
     let s = state.inner().clone();
+    let permit = s
+        .reports
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Error::Limit("report export in progress".into()).to_string())?;
     offload(move || {
+        let _permit = permit;
         if table.len() > 32 || !table.bytes().all(|v| v.is_ascii_alphabetic()) {
             return Err(Error::InvalidRange);
         }
-        let d = s.get(&id)?;
-        let notes = s.db.lock().notes(&d, None, None)?;
-        let v = report::collect(&d, &fields, &s.jobs, &jobs, notes)?;
-        let bytes = report::render(&v, &format, &table)?;
+        let bytes = {
+            let d = s.get(&id)?;
+            let notes = if fields.iter().any(|field| field == "notes") {
+                s.db.lock().notes(&d, None, None)?
+            } else {
+                vec![]
+            };
+            let v = report::collect(&d, &fields, &s.jobs, &jobs, notes)?;
+            s.check_report(&id, &fields, &jobs)?;
+            report::render(&v, &format, &table)?
+        };
         let Some(dest) = app
             .dialog()
             .file()
@@ -37,6 +50,8 @@ pub async fn report(
         if path.extension().and_then(|x| x.to_str()) != Some(&format) {
             return Err(Error::InvalidFormat("report extension".into()));
         }
+        // The user may keep Save As open while a source changes or closes.
+        s.check_report(&id, &fields, &jobs)?;
         report::save(&path, &bytes)?;
         Ok(true)
     })

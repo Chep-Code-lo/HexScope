@@ -49,13 +49,27 @@ pub struct Document {
     handle: Mutex<File>,
     len: u64,
     modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64),
     pub closed: AtomicBool,
 }
+#[cfg(unix)]
+fn identity(meta: &fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
 pub fn hex(data: &[u8]) -> String {
-    data.iter()
-        .map(|v| format!("{v:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let mut text = String::with_capacity(data.len().saturating_mul(3));
+    for &byte in data {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push(DIGITS[usize::from(byte >> 4)] as char);
+        text.push(DIGITS[usize::from(byte & 15)] as char);
+    }
+    text
 }
 impl Document {
     pub fn open(path: &Path) -> Result<Self> {
@@ -70,6 +84,7 @@ impl Document {
         }
         let len = meta.len();
         let modified = meta.modified().ok();
+        let created = meta.created().ok();
         let mut head = vec![0; len.min(64) as usize];
         handle.read_exact(&mut head)?;
         let format = match head.as_slice() {
@@ -93,7 +108,7 @@ impl Document {
                 .into_owned(),
             size: len.to_string(),
             modified: modified.map(timestamp).unwrap_or_default(),
-            created: meta.created().map(timestamp).unwrap_or_default(),
+            created: created.map(timestamp).unwrap_or_default(),
             permissions: if meta.permissions().readonly() {
                 "Read-only"
             } else {
@@ -104,14 +119,19 @@ impl Document {
             magic: hex(&head[..head.len().min(16)]),
             changed: false,
         };
-        Ok(Self {
+        let doc = Self {
             handle: Mutex::new(handle),
             path,
             len,
             modified,
+            created,
+            #[cfg(unix)]
+            identity: identity(&meta),
             info,
             closed: AtomicBool::new(false),
-        })
+        };
+        doc.check()?;
+        Ok(doc)
     }
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release)
@@ -126,7 +146,15 @@ impl Source for Document {
             return Err(Error::Cancelled);
         }
         let m = fs::metadata(&self.path).map_err(|_| Error::FileChanged)?;
-        if m.len() != self.len || m.modified().ok() != self.modified {
+        if !m.is_file()
+            || m.len() != self.len
+            || m.modified().ok() != self.modified
+            || m.created().ok() != self.created
+        {
+            return Err(Error::FileChanged);
+        }
+        #[cfg(unix)]
+        if identity(&m) != self.identity {
             return Err(Error::FileChanged);
         }
         Ok(())
