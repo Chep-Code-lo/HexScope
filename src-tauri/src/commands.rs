@@ -1,11 +1,14 @@
-use crate::state::Shared;
+use crate::{state::Shared, timing::measured};
 use hexscope_core::{
     Error, Result,
-    file::{self, Metadata, Source},
+    file::{Metadata, Source},
     jobs::Job,
 };
 use serde_json::Value;
-use tauri::{AppHandle, State, ipc::Response};
+use tauri::{
+    AppHandle, State,
+    ipc::{Request, Response},
+};
 use tauri_plugin_dialog::DialogExt;
 type Reply<T> = std::result::Result<T, String>;
 pub async fn offload<T: Send + 'static>(
@@ -17,10 +20,25 @@ pub async fn offload<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub async fn boot(state: State<'_, Shared>) -> Reply<Value> {
+pub async fn boot(state: State<'_, Shared>, request: Request<'_>) -> Reply<Value> {
     let s = state.inner().clone();
 
-    offload(move || s.db.lock().boot()).await
+    measured(&request, "boot", move |probe| {
+        probe.database(&s.db, |db| db.boot())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_recent_files(
+    state: State<'_, Shared>,
+    request: Request<'_>,
+) -> Reply<Vec<Value>> {
+    let s = state.inner().clone();
+    measured(&request, "list_recent_files", move |probe| {
+        probe.database(&s.db, |db| db.list_recent_files())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -86,17 +104,17 @@ pub async fn refresh(state: State<'_, Shared>, id: String) -> Reply<Metadata> {
 #[tauri::command]
 pub async fn read(
     state: State<'_, Shared>,
+    request: Request<'_>,
     id: String,
     offset: String,
     length: usize,
 ) -> Reply<Response> {
     let s = state.inner().clone();
 
-    offload(move || {
+    measured(&request, "read", move |probe| {
         let d = s.handle(&id)?;
-        Ok(Response::new(
-            d.read(hexscope_core::offset(&offset)?, length)?,
-        ))
+        let at = hexscope_core::offset(&offset)?;
+        Ok(Response::new(probe.file(|| d.read(at, length))?))
     })
     .await
 }
@@ -104,14 +122,15 @@ pub async fn read(
 #[tauri::command]
 pub async fn inspect(
     state: State<'_, Shared>,
+    request: Request<'_>,
     id: String,
     offset: String,
     little: bool,
 ) -> Reply<Value> {
     let s = state.inner().clone();
 
-    offload(move || {
-        file::inspect(
+    measured(&request, "inspect", move |probe| {
+        probe.inspect(
             s.handle(&id)?.as_ref(),
             hexscope_core::offset(&offset)?,
             little,
@@ -144,24 +163,25 @@ pub async fn workspace(state: State<'_, Shared>, action: String, value: String) 
 #[tauri::command]
 pub async fn notes(
     state: State<'_, Shared>,
+    request: Request<'_>,
     id: String,
     change: Option<Value>,
     remove: Option<String>,
 ) -> Reply<Vec<Value>> {
     let s = state.inner().clone();
 
-    offload(move || {
-        let d = s.get(&id)?;
-        s.db.lock().notes(&d, change, remove)
+    measured(&request, "notes", move |probe| {
+        let d = probe.file(|| s.get(&id))?;
+        probe.database(&s.db, |db| db.notes(&d, change, remove))
     })
     .await
 }
 
 #[tauri::command]
-pub async fn poll(state: State<'_, Shared>, job: String) -> Reply<Job> {
+pub async fn poll(state: State<'_, Shared>, job: String, request: Request<'_>) -> Reply<Job> {
     let s = state.inner().clone();
 
-    offload(move || s.jobs.poll(&job)).await
+    measured(&request, "poll", move |_| s.jobs.poll(&job)).await
 }
 
 #[tauri::command]

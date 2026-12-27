@@ -25,6 +25,7 @@ import { call, hex, parseOffset } from "../../lib/ipc";
 import {
   change,
   copy,
+  current,
   emptySelection,
   error,
   jobs,
@@ -78,6 +79,34 @@ const HexLine = memo(function HexLine({
     page && off >= page.start && off < page.start + BigInt(page.data.length)
       ? Number(off - page.start)
       : -1;
+  // A range miss can otherwise mount ~2,600 disposable spans at 32 B/row.
+  // Keep marked rows byte-addressable and group only unselected loading cells.
+  if (base < 0 && start < 0n) {
+    const count = Number(min(size - off, BigInt(bpr)));
+    return (
+      <div
+        className="hexrow"
+        aria-busy="true"
+        style={{ transform: `translateY(${y}px)`, height }}
+      >
+        <code style={{ width: width + "ch" }}>{label}</code>
+        {Array.from({ length: bpr / 8 }, (_, i) => (
+          <i key={i} data-first={String(off + BigInt(i * 8))} data-columns={8}>
+            {"·".repeat(Math.max(0, Math.min(8, count - i * 8)))}
+          </i>
+        ))}
+        <em>
+          <i
+            data-first={String(off)}
+            data-columns={bpr}
+            style={{ width: bpr * 1.16 + "ch" }}
+          >
+            {"·".repeat(count)}
+          </i>
+        </em>
+      </div>
+    );
+  }
   const arr = Array.from({ length: bpr }, (_, i) => {
     const n = off + BigInt(i),
       value = base < 0 ? undefined : page?.data[base + i];
@@ -116,6 +145,31 @@ const HexLine = memo(function HexLine({
     </div>
   );
 });
+// Only share an outstanding read. Never reuse a settled value after a file change.
+let inspection:
+  | {
+      id: string;
+      at: bigint;
+      little: boolean;
+      request: Promise<Row>;
+    }
+  | undefined;
+function inspect(id: string, at: bigint, little: boolean) {
+  if (
+    inspection?.id === id &&
+    inspection.at === at &&
+    inspection.little === little
+  )
+    return inspection.request;
+  const request = call("inspect", { id, offset: String(at), little });
+  inspection = { id, at, little, request };
+  const clear = () => {
+    if (inspection?.request === request) inspection = undefined;
+  };
+  void request.then(clear, clear);
+  return request;
+}
+
 export function Inspector({ d }: { d: Tab }) {
   const t = useT(),
     { at, end } = selection((s) => s[d.id] ?? emptySelection),
@@ -133,23 +187,31 @@ export function Inspector({ d }: { d: Tab }) {
       result.little === little
         ? result.data
         : undefined;
+  const previous = useRef<string | undefined>(undefined);
   useEffect(() => {
     let live = true;
     if (d.size !== "0") {
-      const timer = setTimeout(
-        () =>
-          void call("inspect", { id: d.id, offset: String(at), little })
-            .then((r) => {
-              if (live) set({ id: d.id, at, little, data: r });
-            })
-            .catch((e) => {
-              if (live) {
-                set({ id: d.id, at, little, data: {} });
-                error(e);
-              }
-            }),
-        30,
-      );
+      const load = () => {
+        void inspect(d.id, at, little)
+          .then((r) => {
+            if (live) set({ id: d.id, at, little, data: r });
+          })
+          .catch((e) => {
+            if (live) {
+              set({ id: d.id, at, little, data: {} });
+              error(e);
+            }
+          });
+      };
+      // Let fresh opens overlap hydration. Coalesce both pointer motion and
+      // repeated Ctrl+Tab through documents whose hydration already finished.
+      const tab = current();
+      const immediate =
+        previous.current !== d.id &&
+        !(tab?.id === d.id && (tab.structure || tab.notes));
+      previous.current = d.id;
+      const timer = immediate ? undefined : setTimeout(load, 30);
+      if (immediate) load();
       return () => {
         live = false;
         clearTimeout(timer);
@@ -283,9 +345,20 @@ export const Hex = memo(function Hex({ d }: { d: Tab }) {
     };
   }, []);
   function selectByte(e: PointerEvent<HTMLDivElement>) {
-    if (!(e.target instanceof HTMLElement) || e.target.dataset.at === undefined)
-      return;
-    const n = BigInt(e.target.dataset.at);
+    if (!(e.target instanceof HTMLElement)) return;
+    const { at: offset, first, columns } = e.target.dataset;
+    let n: bigint;
+    if (offset !== undefined) {
+      if (e.type === "pointermove") return;
+      n = BigInt(offset);
+    } else if (first && columns) {
+      if (e.type === "pointermove" && anchor.current === null) return;
+      // Only the loading groups need a hit test. Never measure loaded rows.
+      const { left, width } = e.target.getBoundingClientRect();
+      const index = Math.floor(((e.clientX - left) / width) * Number(columns));
+      if (!(index >= 0 && index < Number(columns))) return;
+      n = BigInt(first) + BigInt(index);
+    } else return;
     if (n < 0n || n >= size) return;
     if (e.type === "pointerdown") {
       if (e.button === 2 && (n < min(at, end) || n > max(at, end)))
@@ -529,6 +602,7 @@ export const Hex = memo(function Hex({ d }: { d: Tab }) {
             onKeyDown={key}
             onPointerDown={selectByte}
             onPointerOver={selectByte}
+            onPointerMove={selectByte}
             aria-label={t("hex")}
           >
             <div className="hexrow head">

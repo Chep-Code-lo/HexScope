@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   Boot,
+  Recent,
   Doc,
   Job,
   Page,
@@ -14,6 +15,7 @@ import type {
 type Commands = {
   validate: [{ id: string }, void];
   boot: [undefined, Boot];
+  list_recent_files: [undefined, Recent[]];
   initial: [undefined, Doc[]];
   pick: [{ multiple: boolean }, Doc[]];
   recent: [{ key: string }, Doc];

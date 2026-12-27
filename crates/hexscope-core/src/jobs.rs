@@ -196,7 +196,14 @@ impl Jobs {
             let mut map = tasks.lock();
             if let Some(t) = map.get_mut(&id) {
                 t.job.duration = t.start.elapsed().as_millis() as u64;
-                match ctrl.check().and(result) {
+                if ctrl.check().is_err() {
+                    // Cancellation may race the provider's final successful
+                    // return. Drop a potentially large result outside the map.
+                    t.job.status = "Cancelled".into();
+                    drop(map);
+                    return;
+                }
+                match result {
                     Ok(out) => {
                         t.output = Some(Arc::new(out));
                         t.job.status = "Completed".into();

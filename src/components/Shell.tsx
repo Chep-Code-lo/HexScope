@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import {
   memo,
   useEffect,
@@ -612,7 +613,12 @@ export function Shell({
     t = useT(),
     p = prefs(),
     s = docs((d) => d.screen),
-    d = useCurrent(),
+    d = docs(
+      useShallow((state) => {
+        const tab = state.tabs.find((f) => f.id === state.active);
+        return tab && { name: tab.name, format: tab.format, size: tab.size };
+      }),
+    ),
     { side, right, bottom } = layout(),
     { focus, dialog, message, error: err, drag: dragging, busy } = ui(),
     workspace = library((v) => v.workspace.name);

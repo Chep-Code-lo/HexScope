@@ -23,17 +23,13 @@ pub async fn report(
         if table.len() > 32 || !table.bytes().all(|v| v.is_ascii_alphabetic()) {
             return Err(Error::InvalidRange);
         }
-        let bytes = {
-            let d = s.get(&id)?;
-            let notes = if fields.iter().any(|field| field == "notes") {
-                s.db.lock().notes(&d, None, None)?
-            } else {
-                vec![]
-            };
-            let v = report::collect(&d, &fields, &s.jobs, &jobs, notes)?;
-            s.check_report(&id, &fields, &jobs)?;
-            report::render(&v, &format, &table)?
-        };
+        if !matches!(format.as_str(), "json" | "html" | "csv" | "txt" | "pdf") {
+            return Err(Error::UnsupportedFormat(format));
+        }
+        if fields.len() > 32 || jobs.len() > 16 {
+            return Err(Error::InvalidRange);
+        }
+        s.check_report(&id, &fields, &jobs)?;
         let Some(dest) = app
             .dialog()
             .file()
@@ -50,9 +46,19 @@ pub async fn report(
         if path.extension().and_then(|x| x.to_str()) != Some(&format) {
             return Err(Error::InvalidFormat("report extension".into()));
         }
-        // The user may keep Save As open while a source changes or closes.
+        // Do not retain a source or its result tables while waiting for the user.
         s.check_report(&id, &fields, &jobs)?;
-        report::save(&path, &bytes)?;
+        let d = s.get(&id)?;
+        let notes = if fields.iter().any(|field| field == "notes") {
+            s.db.lock().notes(&d, None, None)?
+        } else {
+            vec![]
+        };
+        let report = report::prepare(&d, &fields, &s.jobs, &jobs, notes)?;
+        drop(d);
+        report.save_to(&path, &format, &table, || {
+            s.check_report(&id, &fields, &jobs)
+        })?;
         Ok(true)
     })
     .await

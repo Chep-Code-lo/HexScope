@@ -363,6 +363,7 @@ aside button:nth-last-child(2) {
 }
 .grip.bottom {
   left: 0;
+  right: 0;
   top: -2px;
   height: 5px;
   width: auto;
@@ -499,6 +500,10 @@ footer {
 footer span,
 footer button {
   gap: 6px;
+}
+footer button {
+  min-height: 0;
+  height: 100%;
 }
 footer svg {
   width: 13px;

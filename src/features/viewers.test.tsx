@@ -97,6 +97,51 @@ it("allows retry if cancellation fails while a job is still active", async () =>
   expect(state.ui.getState().error).toBe("ipc unavailable");
 });
 
+it("coalesces rapid switches through hydrated documents without delaying a new file", async () => {
+  vi.useFakeTimers();
+  try {
+    const tabs = ["a", "b", "c"].map((id) => ({ ...tab(id), notes: [] }));
+    state.docs.setState({ tabs, active: "a", screen: "hex" });
+    vi.mocked(ipc.call).mockResolvedValue({ ASCII: "LAST" });
+    const view = render(<Inspector key="a" d={tabs[0]} />);
+    for (const d of tabs.slice(1)) {
+      act(() => state.activate(d.id));
+      view.rerender(<Inspector key={d.id} d={d} />);
+      await act(async () => vi.advanceTimersByTimeAsync(10));
+    }
+    expect(ipc.call).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+    expect(ipc.call).toHaveBeenCalledExactlyOnceWith("inspect", {
+      id: "c",
+      offset: "0",
+      little: true,
+    });
+    expect(screen.getByText("LAST")).toBeTruthy();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shares only pending inspector requests across remounts and revalidates later", async () => {
+  const pending = deferred<Row>();
+  vi.mocked(ipc.call)
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ ASCII: "REFRESH" });
+  const doc = tab("same");
+  const first = render(<Inspector d={doc} />);
+  expect(ipc.call).toHaveBeenCalledTimes(1);
+  first.unmount();
+  const second = render(<Inspector d={doc} />);
+  expect(ipc.call).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve({ ASCII: "CURRENT" }));
+  expect(screen.getByText("CURRENT")).toBeTruthy();
+  second.unmount();
+  render(<Inspector d={doc} />);
+  await screen.findByText("REFRESH");
+  expect(ipc.call).toHaveBeenCalledTimes(2);
+});
+
 it("never commits one document's inspector values under another document's offset", async () => {
   const old = deferred<Row>();
   vi.mocked(ipc.call)
@@ -142,6 +187,37 @@ it.each([8, 16, 32])(
     expect(container.querySelector(".cursor")?.getAttribute("data-at")).toBe(
       String(at),
     );
+  },
+);
+
+it.each([8, 16, 32])(
+  "keeps loading groups selectable without mounting placeholder byte grids at %i B/row",
+  async (bpr) => {
+    const pending = deferred<ArrayBuffer>();
+    vi.mocked(ipc.call).mockReturnValueOnce(pending.promise);
+    state.prefs.setState({ bpr });
+    const { container } = render(<Hex d={tab("a", "256")} />);
+    const selector = `.hexrow[aria-busy] > [data-first="${bpr}"]`;
+    await waitFor(() => expect(container.querySelector(selector)).toBeTruthy());
+    const group = container.querySelector(selector)!;
+    vi.spyOn(group, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(10, 0, 80, 20),
+    );
+    expect(container.querySelectorAll(".hexrow > [data-at]")).toHaveLength(bpr);
+    fireEvent.pointerDown(group, { button: 0, buttons: 1, clientX: 45 });
+    fireEvent.pointerUp(window);
+    const at = BigInt(bpr + 3);
+    expect(state.selection.getState().a.at).toBe(at);
+    await act(async () =>
+      pending.resolve(new Uint8Array(256).fill(255).buffer),
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".cursor")?.textContent).toBe("FF"),
+    );
+    expect(container.querySelector(".cursor")?.getAttribute("data-at")).toBe(
+      String(at),
+    );
+    expect(container.querySelector(selector)).toBeNull();
   },
 );
 

@@ -2,6 +2,7 @@
 mod commands;
 mod export;
 mod state;
+mod timing;
 use commands::*;
 use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
 fn main() -> tauri::Result<()> {
@@ -45,6 +46,7 @@ fn main() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             boot,
+            list_recent_files,
             validate,
             initial,
             pick,

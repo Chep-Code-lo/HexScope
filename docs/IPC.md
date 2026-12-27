@@ -6,6 +6,7 @@ Hợp đồng TypeScript ở `src/lib/ipc.ts` và `src/lib/types.ts`. Danh sách
 | --- | --- |
 | `boot`, `initial` | Cấu hình và phiên. Lệnh thứ hai đọc danh sách `--inspect` do host nhận khi khởi động |
 | `pick`, `recent` | Chọn một hoặc nhiều file, hoặc cung cấp khóa workspace đã lưu. Trả metadata cùng UUID |
+| `list_recent_files` | Không nhận đối số. Trả tối đa 24 Recent của workspace hiện tại theo thứ tự mở gần nhất. Tái sử dụng truy vấn của boot, không gửi lại settings, session hoặc danh sách workspace |
 | `validate`, `refresh`, `release` | Kiểm tra thay đổi, thay handle hoặc đóng tài liệu theo UUID |
 | `read` | `id`, `offset` thập phân, `length` từ 0 đến 1.048.576. Phản hồi nhị phân `ArrayBuffer` |
 | `inspect` | `id`, `offset`, `little`. Số nguyên và số thực được định dạng ở Rust. Thiếu byte trả về giá trị trống |

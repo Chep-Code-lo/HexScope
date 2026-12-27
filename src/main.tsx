@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { call, native } from "./lib/ipc";
 import { cache } from "./features/hex/cache";
 import { useT } from "./lib/i18n";
@@ -13,7 +14,7 @@ import { Home, Library } from "./components/Home";
 import {
   docs,
   ui,
-  useCurrent,
+  layout,
   refreshTab,
   update,
   globalViews,
@@ -44,8 +45,21 @@ const Charts = lazy(async () => ({
 }));
 function App() {
   const view = docs((s) => s.screen),
-    d = useCurrent(),
-    dialog = ui((s) => s.dialog);
+    dialog = ui((s) => s.dialog),
+    standalone = layout((s) => s.split === "none"),
+    editing = dialog === "note" || dialog.startsWith("edit:"),
+    d = docs(
+      useShallow((state) => {
+        const tab = state.tabs.find((f) => f.id === state.active);
+        if (!tab || editing) return tab;
+        // Hydration may finish after navigation. Don't invalidate the editor
+        // for data only used by the assembly, notes and structured views.
+        if (state.screen === "hex" && standalone)
+          return { ...tab, structure: undefined, notes: undefined };
+        if (state.screen === "overview") return { ...tab, notes: undefined };
+        return tab;
+      }),
+    );
   const t = useT();
   const activeId = d?.id,
     stale = d?.stale;
@@ -155,9 +169,7 @@ function App() {
           {content()}
         </Suspense>
       </div>
-      {d && (dialog === "note" || dialog.startsWith("edit:")) && (
-        <NoteEditor key={dialog} d={d} dialog={dialog} />
-      )}
+      {d && editing && <NoteEditor key={dialog} d={d} dialog={dialog} />}
     </Shell>
   );
 }

@@ -200,14 +200,15 @@ function hydrate(doc: Doc) {
   const onFailure = (e: unknown) => {
     if (findTab(doc.id)) error(e);
   };
-  void call("structure", { id: doc.id })
-    .then((structure) => update(doc.id, { structure }))
-    .catch(onFailure);
+  // Queue the small workspace read before a potentially large structure response.
   void call("notes", { id: doc.id })
     .then((notes) => {
       // A completed edit contains a newer snapshot than this initial read.
       if (findTab(doc.id)?.notes === undefined) update(doc.id, { notes });
     })
+    .catch(onFailure);
+  void call("structure", { id: doc.id })
+    .then((structure) => update(doc.id, { structure }))
     .catch(onFailure);
   if (prefs.getState().auto) void run(doc.id, "hash");
 }
@@ -231,7 +232,7 @@ async function attach(doc: Doc, view: string) {
   return doc.id;
 }
 async function reloadRecent() {
-  const { recent } = await call("boot");
+  const recent = await call("list_recent_files");
   library.setState({ recent });
 }
 async function attachFiles(files: Doc[], view = "overview") {
@@ -411,6 +412,16 @@ export async function run(
     return last;
   } catch (e) {
     if (!current()) return;
+    // A terminal result can be evicted by clear_cache before the next poll.
+    // Explicit cancellation is different: Rust returns a Job with that status.
+    if (last && e === "JobCancelled") {
+      if (jobs.getState().items[key]?.id === last.id) {
+        const items = { ...jobs.getState().items };
+        delete items[key];
+        jobs.setState({ items });
+      }
+      return;
+    }
     const held = last ?? previous;
     if (held && ["Queued", "Running"].includes(held.status))
       void call("cancel", { job: held.id }).catch(error);

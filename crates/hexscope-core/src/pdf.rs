@@ -1,5 +1,8 @@
 //! Static PDF with an embedded OFL font and Unicode mapping. No actions or links.
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    report::{Part, Results},
+};
 use pdf_writer::{
     Content, Finish, Name, Pdf, Rect, Ref, Str,
     types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap},
@@ -9,18 +12,34 @@ use std::collections::BTreeMap;
 
 const FONT: &[u8] = include_bytes!("../assets/JetBrainsMono-Regular.ttf");
 const LINES: usize = 53;
-pub fn render(report: &Value) -> Result<Vec<u8>> {
+pub fn render(
+    report: &Value,
+    outputs: &Results,
+    check: &mut impl FnMut() -> Result<()>,
+) -> Result<Vec<u8>> {
     let font =
         ttf_parser::Face::parse(FONT, 0).map_err(|_| Error::Internal("report font".into()))?;
     let mut lines = vec![];
-    for (k, text) in crate::report::printable(report)? {
-        if !lines.is_empty() && !lines.len().is_multiple_of(LINES) {
-            lines.push((false, String::new()));
+    let mut next_check = 0;
+    crate::report::printable(report, outputs, |part| {
+        if lines.len() >= next_check {
+            check()?;
+            next_check = lines.len() + LINES * 8;
         }
-        if lines.len() % LINES == LINES - 1 {
-            lines.push((false, String::new()));
-        }
-        lines.push((true, k));
+        let text = match part {
+            Part::Heading(k) => {
+                if !lines.is_empty() && !lines.len().is_multiple_of(LINES) {
+                    lines.push((false, String::new()));
+                }
+                if lines.len() % LINES == LINES - 1 {
+                    lines.push((false, String::new()));
+                }
+                lines.push((true, k.to_owned()));
+                return Ok(());
+            }
+            Part::End => return Ok(()),
+            Part::Body(text) => text,
+        };
         for line in text.lines() {
             let mut part = String::new();
             let mut width = 0;
@@ -44,7 +63,8 @@ pub fn render(report: &Value) -> Result<Vec<u8>> {
             }
             lines.push((false, part));
         }
-    }
+        Ok(())
+    })?;
     let count = lines.len().div_ceil(LINES);
     if count == 0 || count > 400 {
         return Err(Error::Limit("1–400 PDF pages".into()));
@@ -93,6 +113,9 @@ pub fn render(report: &Value) -> Result<Vec<u8>> {
         .pair(Name(b"Length1"), FONT.len() as i32);
     let mut glyphs = BTreeMap::new();
     for (i, block) in lines.chunks(LINES).enumerate() {
+        if i.is_multiple_of(8) {
+            check()?;
+        }
         let page_id = 10 + 2 * i as i32;
         let mut page = pdf.page(r(page_id));
         page.parent(r(2))
@@ -150,7 +173,12 @@ pub fn render(report: &Value) -> Result<Vec<u8>> {
 }
 #[test]
 fn unicode_report() {
-    let data = render(&serde_json::json!({"name":"Kiểm tra","notes":"<script>"})).unwrap();
+    let data = render(
+        &serde_json::json!({"name":"Kiểm tra","notes":"<script>"}),
+        &Results::new(),
+        &mut || Ok(()),
+    )
+    .unwrap();
     assert!(data.starts_with(b"%PDF-"));
     assert!(data.windows(10).any(|v| v == b"/ToUnicode"));
     assert!(!data.windows(11).any(|v| v == b"/JavaScript"))

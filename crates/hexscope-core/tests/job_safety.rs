@@ -15,6 +15,41 @@ use std::{
 const WAIT: Duration = Duration::from_secs(5);
 
 #[test]
+fn late_success_after_cancel_is_not_published_or_retained_after_clear() {
+    let jobs = Jobs::new(1).unwrap();
+    let (sent, ready) = mpsc::sync_channel(1);
+    let (release, wait) = mpsc::sync_channel(1);
+    let job = jobs
+        .start("doc".into(), "strings".into(), None, move |_| {
+            let result = Output {
+                rows: (0..10_000).map(|_| "x".repeat(192).into()).collect(),
+                ..Output::default()
+            };
+            sent.send(()).unwrap();
+            wait.recv_timeout(WAIT).unwrap();
+            Ok(result)
+        })
+        .unwrap();
+    ready.recv_timeout(WAIT).unwrap();
+    jobs.cancel(&job.id);
+    release.send(()).unwrap();
+    let until = std::time::Instant::now() + WAIT;
+    loop {
+        match jobs.poll(&job.id).unwrap().status.as_str() {
+            "Cancelled" => break,
+            "Running" => {
+                assert!(std::time::Instant::now() < until);
+                std::thread::yield_now();
+            }
+            status => panic!("unexpected late result status {status}"),
+        }
+    }
+    assert!(jobs.output(&job.id).is_err());
+    jobs.clear();
+    assert!(matches!(jobs.poll(&job.id), Err(Error::Cancelled)));
+}
+
+#[test]
 fn long_unicode_readonly_path_can_reopen_without_changing_source() {
     let temp = tempfile::tempdir().unwrap();
     let mut dir = temp.path().to_path_buf();

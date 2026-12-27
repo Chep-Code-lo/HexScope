@@ -11,6 +11,24 @@ pub struct Store {
     pub workspace: String,
 }
 
+// Only the caller that explicitly opens a scope on this blocking worker pays
+// for clock reads. No connection, statement, SQL text or row data is retained.
+#[cfg(debug_assertions)]
+pub mod profiling;
+
+macro_rules! measure {
+    ($part:ident, $body:expr) => {{
+        #[cfg(debug_assertions)]
+        {
+            profiling::measure(profiling::Part::$part, || $body)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            $body
+        }
+    }};
+}
+
 // Older sessions may contain only file keys. All present fields must still
 // have the wire types the renderer expects before it can restore or save them.
 fn valid_session(value: &Value) -> bool {
@@ -36,17 +54,24 @@ fn valid_session(value: &Value) -> bool {
 }
 
 fn rows(db: &Connection, query: &str, args: impl Params) -> Result<Vec<Value>> {
-    let mut stmt = db.prepare_cached(query)?;
-    let names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-    Ok(stmt
-        .query_map(args, |r| {
-            let mut v = json!({});
-            for (i, name) in names.iter().enumerate() {
-                v[name] = Value::String(r.get(i)?)
-            }
-            Ok(v)
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
+    measure!(Sql, {
+        let mut stmt = db.prepare_cached(query)?;
+        let names: Vec<String> = measure!(
+            Transform,
+            stmt.column_names().iter().map(|s| s.to_string()).collect()
+        );
+        Ok(stmt
+            .query_map(args, |r| {
+                measure!(Json, {
+                    let mut v = json!({});
+                    for (i, name) in names.iter().enumerate() {
+                        v[name] = Value::String(measure!(Transform, r.get(i))?)
+                    }
+                    Ok(v)
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    })
 }
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -78,15 +103,17 @@ impl Store {
         Self::settings_from(&self.db)
     }
     fn settings_from(db: &Connection) -> Result<Value> {
-        let text: String = db
-            .query_row(
+        let text: String = measure!(
+            Sql,
+            db.query_row(
                 "SELECT value FROM application_settings WHERE key='prefs'",
                 [],
-                |r| r.get(0),
+                |r| measure!(Transform, r.get(0)),
             )
-            .optional()?
-            .unwrap_or_else(|| "{}".into());
-        Ok(serde_json::from_str(&text)?)
+            .optional()
+        )?
+        .unwrap_or_else(|| "{}".into());
+        Ok(measure!(Json, serde_json::from_str(&text))?)
     }
     pub fn save_settings(&self, p: &Value) -> Result<()> {
         let text = p.to_string();
@@ -189,35 +216,53 @@ impl Store {
     pub fn boot(&self) -> Result<Value> {
         Self::boot_from(&self.db, &self.workspace)
     }
-    fn boot_from(db: &Connection, workspace: &str) -> Result<Value> {
-        let recent = rows(
+    pub fn list_recent_files(&self) -> Result<Vec<Value>> {
+        Self::recent_from(&self.db, &self.workspace)
+    }
+    fn recent_from(db: &Connection, workspace: &str) -> Result<Vec<Value>> {
+        rows(
             db,
             "SELECT id,name,path FROM workspace_files JOIN recent_files ON file=id WHERE workspace=? ORDER BY opened DESC LIMIT 24",
             [workspace],
-        )?;
+        )
+    }
+    fn boot_from(db: &Connection, workspace: &str) -> Result<Value> {
+        let recent = Self::recent_from(db, workspace)?;
         let spaces = rows(
             db,
             "SELECT id,name FROM workspaces WHERE id!='default' ORDER BY updated DESC LIMIT 100",
             [],
         )?;
-        let name: String =
+        let name: String = measure!(
+            Sql,
             db.query_row("SELECT name FROM workspaces WHERE id=?", [workspace], |r| {
-                r.get(0)
-            })?;
-        let s: Option<String> = db
-            .query_row(
+                measure!(Transform, r.get(0))
+            })
+        )?;
+        let s: Option<String> = measure!(
+            Sql,
+            db.query_row(
                 "SELECT data FROM sessions WHERE workspace=?",
                 [workspace],
-                |r| r.get(0),
+                |r| measure!(Transform, r.get(0)),
             )
-            .optional()?;
-        let session = s.map(|v| serde_json::from_str::<Value>(&v)).transpose()?;
-        if session.as_ref().is_some_and(|v| !valid_session(v)) {
+            .optional()
+        )?;
+        let session = measure!(
+            Json,
+            s.map(|v| serde_json::from_str::<Value>(&v)).transpose()
+        )?;
+        if measure!(
+            Transform,
+            session.as_ref().is_some_and(|v| !valid_session(v))
+        ) {
             return Err(Error::InvalidFormat("invalid workspace session".into()));
         }
-        Ok(
-            json!({"recent":recent,"spaces":spaces,"workspace":{"id":workspace,"name":name},"settings":Self::settings_from(db)?,"session":session}),
-        )
+        let settings = Self::settings_from(db)?;
+        Ok(measure!(
+            Json,
+            json!({"recent":recent,"spaces":spaces,"workspace":{"id":workspace,"name":name},"settings":settings,"session":session})
+        ))
     }
     pub fn session(&self, workspace: &str, v: Value) -> Result<()> {
         if workspace != self.workspace || !valid_session(&v) {
@@ -300,12 +345,12 @@ impl Store {
         if change.is_some() && remove.is_some() {
             return Err(Error::InvalidRange);
         }
-        let tx = self.db.unchecked_transaction()?;
-        if !tx.query_row(
+        let tx = measure!(Transaction, self.db.unchecked_transaction())?;
+        if !measure!(Sql,tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM workspace_files WHERE id=? AND workspace=? AND size=? AND modified=?)",
             params![key, self.workspace, d.info.size, d.info.modified],
-            |r| r.get::<_, bool>(0),
-        )? {
+            |r| measure!(Transform,r.get::<_, bool>(0)),
+        ))? {
             return Err(Error::FileChanged);
         }
         if let Some(n) = change {
@@ -322,39 +367,51 @@ impl Store {
                 return Err(Error::InvalidRange);
             }
             if text("id").is_empty()
-                && tx.query_row(
-                    "SELECT COUNT(*) FROM bookmarks WHERE file=? AND stamp=?",
-                    params![key, stamp],
-                    |r| r.get::<_, i64>(0),
+                && measure!(
+                    Sql,
+                    tx.query_row(
+                        "SELECT COUNT(*) FROM bookmarks WHERE file=? AND stamp=?",
+                        params![key, stamp],
+                        |r| measure!(Transform, r.get::<_, i64>(0)),
+                    )
                 )? >= 2000
             {
                 return Err(Error::Limit("2,000 bookmarks per file version".into()));
             }
             if text("id").is_empty() {
-                tx.execute(
-                    "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,?)",
-                    params![
-                        id(),
-                        key,
-                        stamp,
-                        at.to_string(),
-                        len.to_string(),
-                        text("body"),
-                        text("color")
-                    ],
+                measure!(
+                    Sql,
+                    tx.execute(
+                        "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,?)",
+                        params![
+                            id(),
+                            key,
+                            stamp,
+                            at.to_string(),
+                            len.to_string(),
+                            text("body"),
+                            text("color")
+                        ],
+                    )
                 )?;
-            } else if tx.execute(
-                "UPDATE bookmarks SET body=?, color=? WHERE id=? AND file=? AND stamp=?",
-                params![text("body"), text("color"), text("id"), key, stamp],
+            } else if measure!(
+                Sql,
+                tx.execute(
+                    "UPDATE bookmarks SET body=?, color=? WHERE id=? AND file=? AND stamp=?",
+                    params![text("body"), text("color"), text("id"), key, stamp],
+                )
             )? != 1
             {
                 return Err(Error::InvalidRange);
             }
         }
         if let Some(k) = remove
-            && tx.execute(
-                "DELETE FROM bookmarks WHERE file=? AND stamp=? AND id=?",
-                params![key, stamp, k],
+            && measure!(
+                Sql,
+                tx.execute(
+                    "DELETE FROM bookmarks WHERE file=? AND stamp=? AND id=?",
+                    params![key, stamp, k],
+                )
             )? != 1
         {
             return Err(Error::InvalidRange);
@@ -364,7 +421,7 @@ impl Store {
             "SELECT id,offset,length,body,color FROM bookmarks WHERE file=? AND stamp=? ORDER BY CAST(offset AS INTEGER) LIMIT 2000",
             params![key, stamp],
         )?;
-        tx.commit()?;
+        measure!(Transaction, tx.commit())?;
         Ok(result)
     }
 }

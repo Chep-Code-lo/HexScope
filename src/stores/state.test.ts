@@ -60,6 +60,8 @@ beforeEach(async () => {
         return [file("a"), file("b")];
       case "boot":
         return boot;
+      case "list_recent_files":
+        return boot.recent;
       case "recent":
         return file((args as { key: string }).key);
       case "notes":
@@ -87,9 +89,35 @@ it("reopens the first recent entry without a duplicate boot, reloads after a reo
   await open(false, "a");
   expect(call).toHaveBeenCalledWith("recent", { key: "a" });
   expect(count("boot")).toBe(0);
+  expect(count("list_recent_files")).toBe(0);
   await close("a");
   await open(false, "b");
-  expect(count("boot")).toBe(1);
+  expect(count("list_recent_files")).toBe(1);
+  expect(count("boot")).toBe(0);
+});
+it("fetches only recent rows after multi-open and preserves the active workspace", async () => {
+  const recent = [
+    { id: "b", name: "b", path: "test/b" },
+    { id: "a", name: "a", path: "test/a" },
+  ];
+  const saved = {
+    ...boot,
+    spaces: [{ id: "other", name: "other" }],
+    settings: { lang: "vi" as const },
+  };
+  library.setState(saved);
+  const previous = vi.mocked(call).getMockImplementation();
+  vi.mocked(call).mockImplementation(async (cmd, args) =>
+    cmd === "list_recent_files" ? recent : previous?.(cmd, args),
+  );
+  await open();
+  expect(count("list_recent_files")).toBe(1);
+  expect(count("boot")).toBe(0);
+  expect(library.getState()).toEqual({ ...saved, recent });
+  vi.mocked(call).mockResolvedValueOnce({ ...saved, recent: [] });
+  await space("clear", "");
+  expect(library.getState().recent).toEqual([]);
+  expect(count("list_recent_files")).toBe(1);
 });
 it("persists preferences and restores workspace positions", async () => {
   change({ lang: "vi", theme: "light" });
@@ -158,7 +186,8 @@ it("keeps the session intact when startup restoration is disabled", async () => 
 
 it("refreshes recents once per restore and retains temporarily unavailable files", async () => {
   await restore({ ...boot, session });
-  expect(count("boot")).toBe(1);
+  expect(count("list_recent_files")).toBe(1);
+  expect(count("boot")).toBe(0);
   expect(docs.getState().tabs).toHaveLength(2);
   await close("a");
   await close("b");
@@ -339,6 +368,49 @@ it("does not publish a stale poll while the next start is pending", async () => 
     next.resolve(job("last"));
     await newest;
     expect(jobs.getState().items.ahash.id).toBe("last");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("drops only the retired ID if cache cleanup wins the race with the final poll", async () => {
+  await open();
+  jobs.setState({ items: { asearch: job("keep", "search") } });
+  vi.mocked(call)
+    .mockResolvedValueOnce({ ...job("cleared"), status: "Queued" })
+    .mockRejectedValueOnce("JobCancelled");
+  vi.useFakeTimers();
+  try {
+    const done = run("a", "hash");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await done).toBeUndefined();
+    expect(ui.getState().error).toBe("");
+    expect(jobs.getState().items).toEqual({ asearch: job("keep", "search") });
+    expect(count("poll")).toBe(1);
+    expect(count("cancel")).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a real poll failure visible and terminates polling", async () => {
+  await open();
+  vi.mocked(call)
+    .mockResolvedValueOnce({ ...job("live"), status: "Running" })
+    .mockRejectedValueOnce("Worker stopped");
+  vi.useFakeTimers();
+  try {
+    const done = run("a", "hash");
+    await vi.advanceTimersByTimeAsync(500);
+    await done;
+    expect(ui.getState().error).toBe("Worker stopped");
+    expect(jobs.getState().items.ahash).toMatchObject({
+      id: "live",
+      status: "Failed",
+      error: "Worker stopped",
+    });
+    expect(count("poll")).toBe(1);
+    expect(call).toHaveBeenCalledWith("cancel", { job: "live" });
   } finally {
     vi.useRealTimers();
   }
