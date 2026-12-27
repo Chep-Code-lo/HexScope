@@ -56,6 +56,10 @@ const words = {
     "Compilation failed. Excluded from scans.",
     "Biên dịch thất bại. Bộ quy tắc này sẽ không được quét.",
   ],
+  ruleDependency: [
+    "Rule {dependent} depends on {rule}. Keep {rule} enabled or disable {dependent} first.",
+    "Quy tắc {dependent} phụ thuộc vào {rule}. Hãy giữ {rule} ở trạng thái bật hoặc tắt {dependent} trước.",
+  ],
   table: ["Table", "Bảng"],
   tree: ["Tree", "Dạng cây"],
   interpretation: ["Interpretation", "Diễn giải"],

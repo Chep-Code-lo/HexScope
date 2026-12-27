@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 import { call } from "../lib/ipc";
-import { jobs, type Tab } from "../stores/state";
+import { jobs, prefs, ui, type Tab } from "../stores/state";
 import { Reports, Rules } from "./Manage";
 
 vi.mock(import("../lib/ipc"), async (original) => ({
@@ -120,3 +120,59 @@ it("blocks scanning when only broken collections are available", async () => {
       .disabled,
   ).toBe(true);
 });
+
+it.each([
+  ["en", "depends on"],
+  ["vi", "phụ thuộc vào"],
+] as const)(
+  "names the dependent rule in %s and keeps the active scan on rejected changes",
+  async (lang, phrase) => {
+    const previous = prefs.getState().lang;
+    prefs.setState({ lang });
+    ui.setState({ error: "" });
+    try {
+      vi.mocked(call)
+        .mockResolvedValueOnce([
+          {
+            id: "linked",
+            name: "linked.yar",
+            source:
+              "rule Base { condition: true } rule NeedsBase { condition: Base }",
+            checksum: "abc",
+            updated: "2026-01-01",
+            enabled: true,
+            warnings: [],
+            disabled: [],
+            rules: [
+              { namespace: "default", name: "Base" },
+              { namespace: "default", name: "NeedsBase" },
+            ],
+          },
+        ])
+        .mockRejectedValueOnce({
+          kind: "RuleDependency",
+          rule: "Base",
+          dependent: "NeedsBase",
+        });
+      const { unmount } = render(<Rules />);
+      const box = (await screen.findByRole("checkbox", {
+        name: /^default \/ Base\b/,
+      })) as HTMLInputElement;
+      fireEvent.click(box);
+      await waitFor(() =>
+        expect(ui.getState().error).toContain("NeedsBase " + phrase + " Base"),
+      );
+      expect(call).toHaveBeenCalledWith("rules", {
+        action: "rule",
+        id: "linked",
+        rule: "Base",
+      });
+      expect(box.checked).toBe(true);
+      expect(jobs.getState().items.Ayara).toEqual(scan);
+      unmount();
+    } finally {
+      prefs.setState({ lang: previous });
+      ui.setState({ error: "" });
+    }
+  },
+);

@@ -56,7 +56,26 @@ export function Rules({ d }: { d?: Tab }) {
         invalidateScans();
         if (mounted.current) set(next);
       })
-      .catch(error)
+      .catch((e: unknown) => {
+        if (
+          e &&
+          typeof e === "object" &&
+          "kind" in e &&
+          e.kind === "RuleDependency" &&
+          "rule" in e &&
+          typeof e.rule === "string" &&
+          "dependent" in e &&
+          typeof e.dependent === "string"
+        ) {
+          error(
+            t("ruleDependency")
+              .replaceAll("{rule}", e.rule)
+              .replaceAll("{dependent}", e.dependent),
+          );
+        } else {
+          error(e);
+        }
+      })
       .finally(() => {
         ruleUpdate = undefined;
         if (mounted.current) wait(false);

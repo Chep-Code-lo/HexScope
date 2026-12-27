@@ -14,10 +14,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use yara_x::{Compiler, Rules, ScanError, Scanner};
+use yara_x::{Compiler, Rules, ScanError, Scanner, errors::CompileError};
 use yara_x_parser::{
     Parser,
-    ast::AST,
+    ast::{AST, WithSpan},
     cst::{CST, SyntaxKind},
 };
 const MAX_RULE: u64 = 256 * 1024;
@@ -39,12 +39,30 @@ pub struct Ruleset {
     items: Vec<Collection>,
     loaded: bool,
 }
-fn compile(source: &str) -> Result<Rules> {
+fn compile(source: &str, disabled: &[String]) -> Result<Rules> {
     let mut compiler = Compiler::new();
     compiler.enable_includes(false);
-    compiler
-        .add_source(source)
-        .map_err(|e| Error::ParseFailed(e.to_string().chars().take(8192).collect()))?;
+    compiler.add_source(source).map_err(|err| {
+        // Locate the reference in the exact source that failed. Removing
+        // declarations shifts offsets, and text matches also find comments.
+        if let CompileError::UnknownIdentifier(missing) = &err
+            && disabled.iter().any(|name| name == missing.identifier())
+            && let Some(label) = err.labels().next()
+            && let Some(dependent) = AST::from(source).rules().find(|candidate| {
+                candidate
+                    .condition
+                    .span()
+                    .range()
+                    .contains(&label.span().start())
+            })
+        {
+            return Error::RuleDependency {
+                rule: missing.identifier().into(),
+                dependent: dependent.identifier.name.into(),
+            };
+        }
+        Error::ParseFailed(err.to_string().chars().take(8192).collect())
+    })?;
     Ok(compiler.build())
 }
 fn filtered(src: &str, disabled: &[String]) -> Result<String> {
@@ -79,7 +97,7 @@ fn compile_collection(info: &mut Value) -> Result<Rules> {
     if src.len() as u64 > MAX_RULE {
         return Err(Error::Limit("256 KiB per collection".into()));
     }
-    let full = compile(src)?;
+    let full = compile(src, &[])?;
     let mut names = vec![];
     for r in full.iter().take(513) {
         let mut row = json!({"name":r.identifier(),"namespace":r.namespace(),"tags":r.tags().map(|t|t.identifier()).collect::<Vec<_>>().join(", "),"private":r.is_private()});
@@ -103,7 +121,7 @@ fn compile_collection(info: &mut Value) -> Result<Rules> {
     let compiled = if disabled.is_empty() {
         full
     } else {
-        compile(&filtered(src, &disabled)?)?
+        compile(&filtered(src, &disabled)?, &disabled)?
     };
     info["rules"] = Value::Array(names);
     info["warnings"] = json!(warnings);

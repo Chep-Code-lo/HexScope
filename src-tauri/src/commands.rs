@@ -14,10 +14,16 @@ type Reply<T> = std::result::Result<T, String>;
 pub async fn offload<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Reply<T> {
+    offload_with(f, |e| e.to_string()).await
+}
+async fn offload_with<T: Send + 'static, E: From<String>>(
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+    map_error: impl FnOnce(Error) -> E,
+) -> std::result::Result<T, E> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|_| "Worker stopped".to_string())?
-        .map_err(|e| e.to_string())
+        .map_err(map_error)
 }
 #[tauri::command]
 pub async fn boot(state: State<'_, Shared>, request: Request<'_>) -> Reply<Value> {
@@ -268,28 +274,36 @@ pub async fn rules(
     action: String,
     id: Option<String>,
     rule: Option<String>,
-) -> Reply<Option<Vec<Value>>> {
+) -> std::result::Result<Option<Vec<Value>>, Value> {
     let s = state.inner().clone();
 
-    offload(move || {
-        let files = if action == "import" {
-            app.dialog()
-                .file()
-                .add_filter("YARA", &["yar", "yara"])
-                .blocking_pick_files()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|file| file.into_path().map_err(|_| Error::InvalidRange))
-                .collect::<Result<Vec<_>>>()?
-        } else {
-            vec![]
-        };
-        if action == "import" && files.is_empty() {
-            return Ok(None);
-        }
-        s.update_rules(&action, id.as_deref(), rule, &files)
-            .map(Some)
-    })
+    offload_with(
+        move || {
+            let files = if action == "import" {
+                app.dialog()
+                    .file()
+                    .add_filter("YARA", &["yar", "yara"])
+                    .blocking_pick_files()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|file| file.into_path().map_err(|_| Error::InvalidRange))
+                    .collect::<Result<Vec<_>>>()?
+            } else {
+                vec![]
+            };
+            if action == "import" && files.is_empty() {
+                return Ok(None);
+            }
+            s.update_rules(&action, id.as_deref(), rule, &files)
+                .map(Some)
+        },
+        |err| match err {
+            Error::RuleDependency { rule, dependent } => serde_json::json!({
+                "kind": "RuleDependency", "rule": rule, "dependent": dependent
+            }),
+            other => Value::String(other.to_string()),
+        },
+    )
     .await
 }
 

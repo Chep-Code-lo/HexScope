@@ -22,6 +22,8 @@ pub enum Error {
     InvalidRange,
     #[error("ParseFailed: {0}")]
     ParseFailed(String),
+    #[error("Rule {dependent} depends on {rule}. Disable {dependent} first.")]
+    RuleDependency { rule: String, dependent: String },
     #[error("FileChanged: reopen the file to refresh the snapshot")]
     FileChanged,
     #[error("ResourceLimitExceeded: {0}")]

@@ -110,6 +110,57 @@ fn corrupt_exclusions_do_not_reenable_rules_on_refresh() {
 }
 
 #[test]
+fn disabling_a_required_rule_names_its_dependent_and_preserves_the_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(&dir.path().join("rules.db")).unwrap();
+    let path = dir.path().join("references.yar");
+    let src = r#"
+        private rule Base { condition: filesize > 0 }
+        rule Similar { meta: description = "Base" condition: false }
+        // Base is also mentioned here. Đối chiếu theo vị trí byte.
+        rule Removed { condition: false }
+        rule NeedsBase { condition: Base and filesize > 0 }
+        rule Other { condition: true }
+    "#;
+    fs::write(&path, src).unwrap();
+    let mut rules = Ruleset::default();
+    rules.import(&db.db, &path).unwrap();
+    let id = rules.list()[0]["id"].as_str().unwrap().to_owned();
+    let toggle =
+        |rules: &mut Ruleset, name: &str| rules.action(&db.db, "rule", &id, Some(name.into()));
+    toggle(&mut rules, "Removed").unwrap();
+    let before = rules.list();
+    let error = toggle(&mut rules, "Base").unwrap_err();
+    assert!(
+        matches!(&error, Error::RuleDependency { rule, dependent } if rule == "Base" && dependent == "NeedsBase")
+    );
+    let err = error.to_string();
+    assert!(
+        err.contains("NeedsBase") && err.contains("depends on"),
+        "{err}"
+    );
+    assert!(
+        err.contains("Base") && !err.contains("E009") && !err.contains("Similar"),
+        "{err}"
+    );
+    assert_eq!(rules.list(), before);
+    let mut restored = Ruleset::default();
+    restored.load(&db.db).unwrap();
+    assert_eq!(restored.list(), before);
+    let doc = Document::open(&path).unwrap();
+    let result = restored
+        .scan(&doc, &Control::default(), 10, Duration::from_secs(5))
+        .unwrap();
+    assert!(result.rows.iter().any(|r| r["name"] == "NeedsBase"));
+    toggle(&mut restored, "NeedsBase").unwrap();
+    toggle(&mut restored, "Base").unwrap();
+    assert_eq!(
+        restored.list()[0]["disabled"],
+        serde_json::json!(["Removed", "NeedsBase", "Base"])
+    );
+}
+
+#[test]
 fn local_rules() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("file.yar");

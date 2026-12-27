@@ -24,4 +24,4 @@ Hợp đồng TypeScript ở `src/lib/ipc.ts` và `src/lib/types.ts`. Danh sách
 
 Sự kiện `opened` và `open-error` xuất phát từ thao tác thả file của hệ điều hành. Các offset 64-bit và kích thước file đi qua JSON dưới dạng chuỗi. Các bộ đếm nhỏ bị giới hạn trước khi chuyển thành số JavaScript. UI không trao đổi toàn bộ nội dung file dưới dạng JSON hay Base64.
 
-Lỗi được phân loại ở `hexscope_core::Error`. Adapter hiện chuyển lỗi thành thông báo có tiền tố loại lỗi. Không chuyển backtrace. Khi gặp `FileChanged`, bỏ mọi trang cũ và mở lại trước khi đọc tiếp.
+Lỗi được phân loại ở `hexscope_core::Error`. Adapter thường trả thông báo dạng chuỗi. Khi người dùng tắt một rule mà rule khác còn cần, lệnh `rules` trả lỗi `{ "kind": "RuleDependency", "rule": "Base", "dependent": "NeedsBase" }` để UI dịch và hướng dẫn thứ tự tắt. Collection và kết quả quét hiện tại được giữ nguyên. Không chuyển backtrace. Khi gặp `FileChanged`, bỏ mọi trang cũ và mở lại trước khi đọc tiếp.
