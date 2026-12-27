@@ -16,7 +16,7 @@ Hợp đồng TypeScript ở `src/lib/ipc.ts` và `src/lib/types.ts`. Danh sách
 | `start` | `id`, `kind` và `options` tối đa 16 KiB. Diff có `other` là UUID thứ hai |
 | `poll`, `cancel` | `job` là UUID. Có trạng thái Queued, Running, Completed, Failed hoặc Cancelled. Thời lượng tính bằng ms |
 | `page` | `job`, `skip`, `take` tối đa 512. Trả summary, total, rows, histogram và incomplete |
-| `rules` | list, import, open từ một file rule đã mở, refresh, toggle, rule hoặc remove. Import sử dụng hộp thoại native. Đóng hộp thoại mà không chọn file trả `null` để bảo toàn kết quả quét. Thao tác thay đổi collection thành công trả danh sách mới và hủy kết quả YARA cũ |
+| `rules` | list, import, open từ một file rule đã mở, refresh, toggle, rule hoặc remove. Import sử dụng hộp thoại native. Đóng hộp thoại mà không chọn file trả `null` để bảo toàn kết quả quét. Thao tác thay đổi collection thành công trả danh sách mới và hủy kết quả YARA cũ. Collection đã lưu bị lỗi có `compileError`, `enabled: false` và danh sách rule trống. Vẫn cho phép refresh và remove |
 | `notes` | Đọc, cập nhật hoặc xóa theo tài liệu và khóa ghi chú |
 | `workspace`, `save_session`, `settings` | Quản lý workspace và lưu tùy chọn trong SQLite |
 | `clear_cache` | Xóa kết quả đã kết thúc. UI đồng thời xóa cache byte |

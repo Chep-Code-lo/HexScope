@@ -119,41 +119,52 @@ export function Rules({ d }: { d?: Tab }) {
       {!busy && !data.length && <div className="nothing">{t("noRules")}</div>}
       <div className="collections">
         {data.map((r) => (
-          <div className="tools" key={r.id}>
-            <input
-              aria-label={r.name}
-              type="checkbox"
-              checked={r.enabled}
-              disabled={busy}
-              onChange={() => void act("toggle", r.id)}
-            />
-            <button
-              title={r.checksum}
-              className={current?.id === r.id ? "on" : ""}
-              onClick={() => pick(r.id)}
-            >
-              {r.name} · {r.rules.length}
-            </button>
-            <small>{r.updated.slice(0, 19)} · OK</small>
-            {!d && (
-              <>
-                <button
-                  title={t("refresh")}
-                  disabled={busy}
-                  className="icon"
-                  onClick={() => void act("refresh", r.id)}
-                >
-                  <RefreshCw />
-                </button>
-                <button
-                  title={t("remove")}
-                  disabled={busy}
-                  className="icon"
-                  onClick={() => void act("remove", r.id)}
-                >
-                  <Trash2 />
-                </button>
-              </>
+          <div key={r.id}>
+            <div className="tools">
+              <input
+                aria-label={r.name}
+                type="checkbox"
+                checked={r.enabled && !r.compileError}
+                disabled={busy || !!r.compileError}
+                onChange={() => void act("toggle", r.id)}
+              />
+              <button
+                title={r.checksum}
+                className={current?.id === r.id ? "on" : ""}
+                onClick={() => pick(r.id)}
+              >
+                {r.name}
+                {!r.compileError && ` · ${r.rules.length}`}
+              </button>
+              <small className={r.compileError ? "danger" : undefined}>
+                {r.updated.slice(0, 19)} ·{" "}
+                {r.compileError ? t("ruleCompileFailed") : "OK"}
+              </small>
+              {!d && (
+                <>
+                  <button
+                    title={t("refresh")}
+                    disabled={busy}
+                    className="icon"
+                    onClick={() => void act("refresh", r.id)}
+                  >
+                    <RefreshCw />
+                  </button>
+                  <button
+                    title={t("remove")}
+                    disabled={busy}
+                    className="icon"
+                    onClick={() => void act("remove", r.id)}
+                  >
+                    <Trash2 />
+                  </button>
+                </>
+              )}
+            </div>
+            {r.compileError && (
+              <pre className="warn" role="alert">
+                {r.compileError}
+              </pre>
             )}
           </div>
         ))}
@@ -165,6 +176,7 @@ export function Rules({ d }: { d?: Tab }) {
             !busy &&
             data.some(
               (r) =>
+                !r.compileError &&
                 r.enabled &&
                 r.rules.some((v) => !r.disabled.includes(String(v.name))),
             )

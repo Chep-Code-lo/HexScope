@@ -52,6 +52,10 @@ const words = {
     "Enable at least one rule to scan.",
     "Bật ít nhất một quy tắc để quét.",
   ],
+  ruleCompileFailed: [
+    "Compilation failed. Excluded from scans.",
+    "Biên dịch thất bại. Bộ quy tắc này sẽ không được quét.",
+  ],
   table: ["Table", "Bảng"],
   tree: ["Tree", "Dạng cây"],
   interpretation: ["Interpretation", "Diễn giải"],

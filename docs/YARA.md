@@ -1,5 +1,7 @@
 # Local defensive rules
 
+If a saved collection fails to compile on startup, Rule Manager keeps its source and shows the diagnostic. Scans skip that collection. Fix the local rule file and choose Refresh, or choose Remove to delete its saved copy. A failed refresh never replaces a working collection. If the stored exclusions cannot be read, a successful refresh leaves the collection disabled until you explicitly enable it.
+
 YARA-X 1.25 and its parser are BSD-3-Clause and support the selected Rust stable toolchain. Compiled features include PE, ELF, math and string modules. Other imports can fail compilation. Includes are disabled in Compiler. A collection is one UTF-8 .yar or .yara file. Multiple files can be selected. The manager stores the source, local reference, SHA-256, enabled flags, disabled rule names and refresh time in SQLite. A successful refresh replaces the last valid snapshot. A compiler error leaves the previous snapshot in place. Refresh is explicit.
 
 A collection is capped at 256 KiB and 512 rules. Up to 16 are retained. Rule toggling uses syntax-tree declaration spans to build a filtered in-memory source. Original text never changes. If removing a referenced rule would break the collection, validation rejects that change. Each collection has an independent compiler namespace. The source collection distinguishes equal names across files. Compiled rules are process-local, reused on repeated scans, and rebuilt on refresh or rule changes. Scan results are not persisted.

@@ -71,3 +71,52 @@ it("marks unfinished report fields and blocks only a missing CSV table", () => {
   fireEvent.change(table, { target: { value: "yara" } });
   expect(exportButton.disabled).toBe(false);
 });
+
+const invalid = {
+  id: "bad",
+  name: "old.yar",
+  source: "rule Old { condition: missing }",
+  checksum: "123",
+  updated: "2026-01-01",
+  enabled: false,
+  compileError: "Unknown identifier: missing",
+  warnings: [],
+  rules: [],
+  disabled: [],
+};
+
+it("keeps an invalid collection visible and removable without enabling it", async () => {
+  vi.mocked(call).mockResolvedValueOnce([invalid]).mockResolvedValueOnce([]);
+  render(<Rules />);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    invalid.compileError,
+  );
+  expect(screen.getByText(invalid.source)).toBeTruthy();
+  expect(screen.getByText(/Excluded from scans/)).toBeTruthy();
+  const box = screen.getByLabelText(invalid.name) as HTMLInputElement;
+  expect(box.disabled).toBe(true);
+  expect(box.checked).toBe(false);
+  expect((screen.getByTitle("Refresh") as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+  fireEvent.click(screen.getByTitle("Remove"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(call).toHaveBeenCalledWith("rules", {
+    action: "remove",
+    id: invalid.id,
+    rule: undefined,
+  });
+});
+
+it("blocks scanning when only broken collections are available", async () => {
+  jobs.setState({ items: {} });
+  vi.mocked(call).mockResolvedValueOnce([invalid]);
+  render(<Rules d={tab} />);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    invalid.compileError,
+  );
+  expect(
+    (screen.getByRole("button", { name: "Scan file" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+});

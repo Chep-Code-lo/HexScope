@@ -26,7 +26,13 @@ pub const MAX_SCAN: u64 = 64 * 1024 * 1024;
 struct Collection {
     info: Value,
     path: PathBuf,
-    compiled: Arc<Rules>,
+    compiled: Option<Arc<Rules>>,
+}
+impl Collection {
+    fn active(&self) -> Option<(&Value, &Rules)> {
+        let rules = self.compiled.as_deref()?;
+        (self.info["enabled"] == true).then_some((&self.info, rules))
+    }
 }
 #[derive(Clone, Default)]
 pub struct Ruleset {
@@ -66,7 +72,7 @@ fn filtered(src: &str, disabled: &[String]) -> Result<String> {
     }
     Ok(filtered)
 }
-fn build(mut info: Value, path: PathBuf) -> Result<Collection> {
+fn compile_collection(info: &mut Value) -> Result<Rules> {
     let src = info["source"]
         .as_str()
         .ok_or(Error::InvalidFormat("rule".into()))?;
@@ -101,10 +107,14 @@ fn build(mut info: Value, path: PathBuf) -> Result<Collection> {
     };
     info["rules"] = Value::Array(names);
     info["warnings"] = json!(warnings);
+    Ok(compiled)
+}
+fn build(mut info: Value, path: PathBuf) -> Result<Collection> {
+    let compiled = compile_collection(&mut info)?;
     Ok(Collection {
         info,
         path,
-        compiled: Arc::new(compiled),
+        compiled: Some(Arc::new(compiled)),
     })
 }
 impl Ruleset {
@@ -117,15 +127,55 @@ impl Ruleset {
         let mut items = vec![];
         while let Some(r) = rows.next()? {
             let s = |i| r.get::<_, String>(i);
-            let v = json!({"id":s(0)?,"name":s(2)?,"source":s(3)?,"checksum":s(4)?,"updated":s(5)?,"enabled":r.get::<_,bool>(6)?,"disabled":serde_json::from_str::<Value>(&s(7)?)?});
-            items.push(build(v, PathBuf::from(s(1)?))?)
+            let path = PathBuf::from(s(1)?);
+            let mut info = json!({
+                "id":s(0)?, "name":s(2)?, "source":s(3)?, "checksum":s(4)?,
+                "updated":s(5)?, "enabled":r.get::<_,bool>(6)?
+            });
+            // A stored snapshot may no longer compile with this engine. Keep
+            // its identity and path for recovery, but never scan a partial build.
+            let restored = match serde_json::from_str::<Vec<String>>(&s(7)?) {
+                Ok(disabled) => {
+                    info["disabled"] = json!(disabled);
+                    compile_collection(&mut info)
+                }
+                Err(err) => {
+                    // Unknown exclusions must not silently re-enable rules on refresh.
+                    info["disabled"] = json!([]);
+                    info["enabled"] = json!(false);
+                    Err(err.into())
+                }
+            };
+            let compiled = match restored {
+                Ok(rules) => Some(Arc::new(rules)),
+                Err(err) => {
+                    info["rules"] = json!([]);
+                    info["warnings"] = json!([]);
+                    info["compileError"] = json!(err.to_string());
+                    None
+                }
+            };
+            items.push(Collection {
+                info,
+                path,
+                compiled,
+            });
         }
         self.items = items;
         self.loaded = true;
         Ok(())
     }
     pub fn list(&self) -> Vec<Value> {
-        self.items.iter().map(|x| x.info.clone()).collect()
+        self.items
+            .iter()
+            .map(|item| {
+                let mut info = item.info.clone();
+                if item.compiled.is_none() {
+                    info["enabled"] = json!(false);
+                }
+                info
+            })
+            .collect()
     }
     pub fn import(&mut self, db: &Connection, path: &Path) -> Result<()> {
         self.load(db)?;
@@ -204,6 +254,11 @@ impl Ruleset {
             .position(|x| x.info["id"] == key)
             .ok_or(Error::FileNotFound)?;
         match action {
+            "toggle" | "rule" if self.items[i].compiled.is_none() => {
+                return Err(Error::ParseFailed(
+                    "Refresh or remove the invalid collection".into(),
+                ));
+            }
             "refresh" => {
                 let path = self.items[i].path.clone();
                 self.import(db, &path)?
@@ -258,7 +313,8 @@ impl Ruleset {
         if src.size() > MAX_SCAN {
             return Err(Error::Limit("YARA-X · 64 MiB".into()));
         }
-        if !self.items.iter().any(|x| x.info["enabled"] == true) {
+        let mut active = self.items.iter().filter_map(Collection::active).peekable();
+        if active.peek().is_none() {
             return Err(Error::InvalidRange);
         }
         let mut data = vec![0; src.size() as usize];
@@ -268,13 +324,13 @@ impl Ruleset {
         }
         let start = Instant::now();
         let mut out = Output::default();
-        for item in self.items.iter().filter(|x| x.info["enabled"] == true) {
+        for (info, rules) in active {
             c.check()?;
             let remaining = timeout
                 .checked_sub(start.elapsed())
                 .filter(|d| !d.is_zero())
                 .ok_or(Error::Timeout)?;
-            let mut scanner = Scanner::new(&item.compiled);
+            let mut scanner = Scanner::new(rules);
             scanner.set_timeout(remaining);
             let results = scanner.scan(&data).map_err(|e| match e {
                 ScanError::Timeout => Error::Timeout,
@@ -285,7 +341,7 @@ impl Ruleset {
                     out.incomplete = true;
                     break;
                 }
-                let mut v = json!({"name":m.identifier(),"namespace":m.namespace(),"collection":item.info["name"],"checksum":item.info["checksum"],"tags":m.tags().map(|t|t.identifier()).collect::<Vec<_>>().join(", "),"matches":m.patterns().map(|p|p.matches().count()).sum::<usize>()});
+                let mut v = json!({"name":m.identifier(),"namespace":m.namespace(),"collection":info["name"],"checksum":info["checksum"],"tags":m.tags().map(|t|t.identifier()).collect::<Vec<_>>().join(", "),"matches":m.patterns().map(|p|p.matches().count()).sum::<usize>()});
                 for (k, value) in m.metadata() {
                     if k == "description" {
                         v[k] = json!(value)

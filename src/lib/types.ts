@@ -55,6 +55,7 @@ export type Recent = { id: string; name: string; path: string };
 export type Workspace = { id: string; name: string };
 export type Rule = {
   id: string;
+  compileError?: string;
   name: string;
   source: string;
   checksum: string;
