@@ -3,6 +3,7 @@ pub mod analysis;
 pub mod file;
 pub mod jobs;
 pub mod map;
+pub mod ops;
 
 use thiserror::Error;
 pub type Result<T> = std::result::Result<T, Error>;

@@ -62,17 +62,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             black_box(strings::strings(&d, &c, &json!({}), 2000)?);
             Ok(())
         })?;
-        let scan = if n <= hexscope_core::yara::MAX_SCAN {
-            format!(
-                "{:.3}",
-                duration(|| {
-                    black_box(rules.scan(&d, &c, 100, Duration::from_secs(15))?);
-                    Ok(())
-                })?
-            )
-        } else {
-            "n/a".into()
-        };
+        let scan = format!(
+            "{:.3}",
+            duration(|| {
+                black_box(rules.scan(&d, &c, 100, Duration::from_secs(15))?);
+                Ok(())
+            })?,
+        );
         let asm = duration(|| {
             black_box(disasm::decode(&d, &c, 0, &json!({"arch":"X86_64"}))?);
             Ok(())

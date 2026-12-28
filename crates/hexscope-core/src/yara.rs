@@ -9,7 +9,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -20,8 +19,7 @@ use yara_x_parser::{
     ast::{AST, WithSpan},
     cst::{CST, SyntaxKind},
 };
-const MAX_RULE: u64 = 256 * 1024;
-pub const MAX_SCAN: u64 = 64 * 1024 * 1024;
+pub const MAX_SCAN: u64 = u64::MAX;
 #[derive(Clone)]
 struct Collection {
     info: Value,
@@ -39,9 +37,12 @@ pub struct Ruleset {
     items: Vec<Collection>,
     loaded: bool,
 }
-fn compile(source: &str, disabled: &[String]) -> Result<Rules> {
+fn compile(source: &str, disabled: &[String], path: Option<&Path>) -> Result<Rules> {
     let mut compiler = Compiler::new();
-    compiler.enable_includes(false);
+    compiler.enable_includes(true);
+    if let Some(parent) = path.and_then(|p| p.parent()) {
+        compiler.add_include_dir(parent);
+    }
     compiler.add_source(source).map_err(|err| {
         // Locate the reference in the exact source that failed. Removing
         // declarations shifts offsets, and text matches also find comments.
@@ -90,16 +91,13 @@ fn filtered(src: &str, disabled: &[String]) -> Result<String> {
     }
     Ok(filtered)
 }
-fn compile_collection(info: &mut Value) -> Result<Rules> {
+fn compile_collection(info: &mut Value, path: &Path) -> Result<Rules> {
     let src = info["source"]
         .as_str()
         .ok_or(Error::InvalidFormat("rule".into()))?;
-    if src.len() as u64 > MAX_RULE {
-        return Err(Error::Limit("256 KiB per collection".into()));
-    }
-    let full = compile(src, &[])?;
+    let full = compile(src, &[], Some(path))?;
     let mut names = vec![];
-    for r in full.iter().take(513) {
+    for r in full.iter() {
         let mut row = json!({"name":r.identifier(),"namespace":r.namespace(),"tags":r.tags().map(|t|t.identifier()).collect::<Vec<_>>().join(", "),"private":r.is_private()});
         for (k, v) in r.metadata() {
             if matches!(k, "author" | "description") {
@@ -108,27 +106,23 @@ fn compile_collection(info: &mut Value) -> Result<Rules> {
         }
         names.push(row)
     }
-    if names.is_empty() || names.len() > 512 {
-        return Err(Error::Limit("1–512 rules per collection".into()));
-    }
     let disabled: Vec<String> = serde_json::from_value(info["disabled"].clone())?;
     let warnings: Vec<_> = full
         .warnings()
         .iter()
-        .take(40)
         .map(|w| w.to_string().chars().take(1024).collect::<String>())
         .collect();
     let compiled = if disabled.is_empty() {
         full
     } else {
-        compile(&filtered(src, &disabled)?, &disabled)?
+        compile(&filtered(src, &disabled)?, &disabled, Some(path))?
     };
     info["rules"] = Value::Array(names);
     info["warnings"] = json!(warnings);
     Ok(compiled)
 }
 fn build(mut info: Value, path: PathBuf) -> Result<Collection> {
-    let compiled = compile_collection(&mut info)?;
+    let compiled = compile_collection(&mut info, &path)?;
     Ok(Collection {
         info,
         path,
@@ -140,7 +134,7 @@ impl Ruleset {
         if self.loaded {
             return Ok(());
         }
-        let mut stmt=db.prepare("SELECT id,path,name,source,checksum,updated,enabled,disabled FROM collections ORDER BY updated DESC LIMIT 16")?;
+        let mut stmt=db.prepare("SELECT id,path,name,source,checksum,updated,enabled,disabled FROM collections ORDER BY updated DESC LIMIT -1")?;
         let mut rows = stmt.query([])?;
         let mut items = vec![];
         while let Some(r) = rows.next()? {
@@ -155,7 +149,7 @@ impl Ruleset {
             let restored = match serde_json::from_str::<Vec<String>>(&s(7)?) {
                 Ok(disabled) => {
                     info["disabled"] = json!(disabled);
-                    compile_collection(&mut info)
+                    compile_collection(&mut info, &path)
                 }
                 Err(err) => {
                     // Unknown exclusions must not silently re-enable rules on refresh.
@@ -198,24 +192,10 @@ impl Ruleset {
     pub fn import(&mut self, db: &Connection, path: &Path) -> Result<()> {
         self.load(db)?;
         let path = path.canonicalize()?;
-        if !path.is_file()
-            || !matches!(
-                path.extension()
-                    .and_then(|v| v.to_str())
-                    .map(str::to_lowercase)
-                    .as_deref(),
-                Some("yar" | "yara")
-            )
-        {
-            return Err(Error::InvalidFormat(".yar / .yara".into()));
+        if !path.is_file() {
+            return Err(Error::InvalidFormat("rule file".into()));
         }
-        let mut src = String::new();
-        std::fs::File::open(&path)?
-            .take(MAX_RULE + 1)
-            .read_to_string(&mut src)?;
-        if src.len() as u64 > MAX_RULE {
-            return Err(Error::Limit("256 KiB per collection".into()));
-        }
+        let src = std::fs::read_to_string(&path)?;
         let checksum = format!("{:x}", Sha256::digest(src.as_bytes()));
         let p = path.to_string_lossy().to_string();
         let key = db
@@ -223,9 +203,6 @@ impl Ruleset {
                 r.get::<_, String>(0)
             })
             .optional()?;
-        if key.is_none() && self.items.len() >= 16 {
-            return Err(Error::Limit("16 collections".into()));
-        }
         let key = key.unwrap_or_else(id);
         let name = path
             .file_name()
@@ -327,10 +304,8 @@ impl Ruleset {
         limit: usize,
         timeout: Duration,
     ) -> Result<Output> {
+        let _ = limit;
         c.check()?;
-        if src.size() > MAX_SCAN {
-            return Err(Error::Limit("YARA-X · 64 MiB".into()));
-        }
         let mut active = self.items.iter().filter_map(Collection::active).peekable();
         if active.peek().is_none() {
             return Err(Error::InvalidRange);
@@ -355,10 +330,6 @@ impl Ruleset {
                 _ => Error::Internal(e.to_string()),
             })?;
             for m in results.matching_rules() {
-                if out.rows.len() >= limit {
-                    out.incomplete = true;
-                    break;
-                }
                 let mut v = json!({"name":m.identifier(),"namespace":m.namespace(),"collection":info["name"],"checksum":info["checksum"],"tags":m.tags().map(|t|t.identifier()).collect::<Vec<_>>().join(", "),"matches":m.patterns().map(|p|p.matches().count()).sum::<usize>()});
                 for (k, value) in m.metadata() {
                     if k == "description" {

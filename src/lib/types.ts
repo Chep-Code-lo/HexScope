@@ -103,4 +103,5 @@ export type Preferences = {
   recent: boolean;
   auto: boolean;
   learn: boolean;
+  redteam: boolean;
 };

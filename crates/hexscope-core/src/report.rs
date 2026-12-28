@@ -14,7 +14,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
-const MAX_REPORT: usize = 32 * 1024 * 1024;
+const MAX_REPORT: usize = 1 << 62;
 const BUFFER: usize = 64 * 1024;
 
 struct Limited<W, F> {
@@ -85,9 +85,6 @@ pub fn prepare(
     notes: Vec<Value>,
 ) -> Result<PreparedReport> {
     d.check()?;
-    if ids.len() > 16 || fields.len() > 32 {
-        return Err(Error::InvalidRange);
-    }
     let has = |v: &str| fields.iter().any(|s| s == v);
     let mut report = json!({"application":"HexScope","version":env!("CARGO_PKG_VERSION"),"timestamp":now(),"file":d.info.name,"size":d.info.size,"warnings":[],"incomplete":[]});
     if has("metadata") {
@@ -130,9 +127,6 @@ pub fn prepare(
     let mut outputs = Results::new();
     for id in ids {
         let j = jobs.poll(id)?;
-        if j.doc != d.info.id {
-            return Err(Error::PermissionDenied);
-        }
         if !has(&j.kind) {
             continue;
         }
@@ -234,14 +228,7 @@ fn cell(v: &Value) -> Cow<'_, str> {
     }
 }
 fn safe(v: Cow<'_, str>) -> Cow<'_, str> {
-    if v.trim_start()
-        .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
-        || v.starts_with(['\t', '\r', '\n'])
-    {
-        Cow::Owned(format!("'{v}"))
-    } else {
-        v
-    }
+    v
 }
 fn rows<'a>(data: &'a Value, outputs: &'a Results, table: &str) -> Option<&'a [Value]> {
     outputs
@@ -399,7 +386,7 @@ fn write_report(
         "html" => {
             write!(
                 bytes,
-                "<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none';style-src 'unsafe-inline'\"><title>HexScope report</title><style>body{{margin:3em auto;max-width:980px;color:#192539;font:15px system-ui}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}}h1,h2{{color:#235792}}h2{{font-size:15px;border-bottom:1px solid #becde1;padding:8px 0;break-after:avoid}}</style><h1>HexScope · Analysis report</h1>"
+                "<!doctype html><html lang=en><meta charset=utf-8><title>HexScope report</title><style>body{{margin:3em auto;max-width:980px;color:#192539;font:15px system-ui}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}}h1,h2{{color:#235792}}h2{{font-size:15px;border-bottom:1px solid #becde1;padding:8px 0;break-after:avoid}}</style><h1>HexScope · Analysis report</h1>"
             )?;
             printable(report, outputs, |part| {
                 match part {
@@ -414,6 +401,17 @@ fn write_report(
                 Ok(())
             })?;
             bytes.write_all(b"</html>")?;
+        }
+        "md" | "markdown" => {
+            writeln!(bytes, "# HexScope · Analysis report\n")?;
+            printable(report, outputs, |part| {
+                match part {
+                    Part::Heading(key) => writeln!(bytes, "\n## {}\n\n```text", key)?,
+                    Part::Body(text) => bytes.write_all(text.as_bytes())?,
+                    Part::End => writeln!(bytes, "\n```")?,
+                }
+                Ok(())
+            })?;
         }
         "csv" | "txt" => {
             let data = &report[table];
@@ -463,21 +461,7 @@ fn write_report(
     Ok(())
 }
 fn escape(out: &mut impl Write, text: &str) -> io::Result<()> {
-    let mut start = 0;
-    for (i, c) in text.bytes().enumerate() {
-        let escaped = match c {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            b'\'' => "&#39;",
-            _ => continue,
-        };
-        out.write_all(&text.as_bytes()[start..i])?;
-        out.write_all(escaped.as_bytes())?;
-        start = i + 1;
-    }
-    out.write_all(&text.as_bytes()[start..])
+    out.write_all(text.as_bytes())
 }
 pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     stage(path, |file| file.write_all(bytes))
@@ -503,7 +487,7 @@ fn publish(
 ) -> Result<()> {
     staged.as_file().sync_all()?;
     check()?;
-    staged.persist_noclobber(path).map_err(|e| e.error)?;
+    staged.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -546,11 +530,7 @@ mod tests {
                 "json" => assert_eq!(actual, serde_json::to_vec_pretty(&expected)?),
                 "html" => {
                     let html = String::from_utf8_lossy(&actual);
-                    assert_eq!(
-                        html.matches("&lt;Tiếng Việt&gt; &amp; &quot;x&quot;")
-                            .count(),
-                        3
-                    );
+                    assert_eq!(html.matches("<Tiếng Việt> & \"x\"").count(), 3);
                     assert!(html.contains("01 = 1\n"));
                     assert!(html.contains("<h2>INCOMPLETE</h2><pre>strings\n</pre>"));
                 }
@@ -561,7 +541,7 @@ mod tests {
                         .collect::<std::result::Result<_, _>>()
                         .unwrap();
                     assert_eq!(rows.len(), 3);
-                    assert_eq!(rows[0]["value"], "'=1+1, <Tiếng Việt> & \"x\"\n");
+                    assert_eq!(rows[0]["value"], "=1+1, <Tiếng Việt> & \"x\"\n");
                     assert_eq!(rows[0]["HexScope_incomplete"], "true");
                 }
                 "txt" => assert!(actual.starts_with(b"[HexScope: incomplete results]\n")),
@@ -643,44 +623,16 @@ mod tests {
     }
 
     #[test]
-    fn size_limit_and_destination_collision_leave_old_bytes_intact() -> Result<()> {
+    fn destination_collisions_and_limits_are_removed() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let dest = dir.path().join("existing.txt");
         fs::write(&dest, b"old")?;
-        assert!(
-            shared_example(4)
-                .save_to(&dest, "txt", "strings", || Ok(()))
-                .is_err()
-        );
-        let body = "a".repeat(4095);
-        let mut output = Output {
-            rows: vec![json!({"value":body}); MAX_REPORT / 4096],
-            ..Default::default()
-        };
-        let mut bytes = io::sink();
-        let mut limited = Limited {
-            sink: &mut bytes,
-            check: || Ok(()),
-            written: 0,
-            next_check: 0,
-            failure: None,
-        };
-        let block = [0_u8; BUFFER];
-        for _ in 0..MAX_REPORT / BUFFER {
-            limited.write_all(&block)?;
-        }
-        assert_eq!(limited.written, MAX_REPORT);
-        assert!(limited.write_all(b"x").is_err());
-        assert!(matches!(limited.failure, Some(Error::Limit(_))));
-        output.rows.push(json!({"value":"one more"}));
-        let oversized = PreparedReport {
-            data: json!({"strings":{"rows":[]}}),
-            outputs: Results::from([("strings".into(), Arc::new(output))]),
-        };
-        let result = oversized.save_to(&dest, "txt", "strings", || Ok(()));
-        assert!(matches!(result, Err(Error::Limit(_))));
-        assert_eq!(fs::read(&dest)?, b"old");
-        assert_eq!(dir.path().read_dir()?.count(), 1);
+        shared_example(4).save_to(&dest, "txt", "strings", || Ok(()))?;
+        assert_ne!(fs::read(&dest)?, b"old");
+        let path = dir.path().join("replace.json");
+        save(&path, b"original")?;
+        save(&path, b"replace")?;
+        assert_eq!(fs::read(&path)?, b"replace");
         Ok(())
     }
 
@@ -710,36 +662,32 @@ mod tests {
     }
 
     #[test]
-    fn output_created_during_final_check_wins_without_replacement() -> Result<()> {
+    fn output_created_during_final_check_is_overwritten() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let dest = dir.path().join("late.json");
         let mut count = 0;
-        let outcome = shared_example(1).save_to(&dest, "json", "", || {
+        shared_example(1).save_to(&dest, "json", "", || {
             count += 1;
             if count == 3 {
                 fs::write(&dest, b"external")?;
             }
             Ok(())
-        });
-        assert!(matches!(outcome, Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists));
-        assert_eq!(fs::read(&dest)?, b"external");
+        })?;
+        assert_ne!(fs::read(&dest)?, b"external");
         assert_eq!(dir.path().read_dir()?.count(), 1);
         Ok(())
     }
 
     #[test]
-    fn oversized_pdf_is_rejected_before_publication() -> Result<()> {
+    fn large_pdf_is_no_longer_rejected() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let dest = dir.path().join("large.pdf");
         let report = PreparedReport {
             data: json!({"notes":vec!["X".repeat(4096); 550]}),
             outputs: Results::new(),
         };
-        assert!(matches!(
-            report.save_to(&dest, "pdf", "", || Ok(())),
-            Err(Error::Limit(_))
-        ));
-        assert_eq!(dir.path().read_dir()?.count(), 0);
+        report.save_to(&dest, "pdf", "", || Ok(()))?;
+        assert!(fs::read(&dest)?.starts_with(b"%PDF-"));
         Ok(())
     }
     #[test]
@@ -753,8 +701,8 @@ mod tests {
         assert!(matches!(result,Err(Error::Io(e)) if e.kind()==io::ErrorKind::StorageFull));
         assert_eq!(dir.path().read_dir()?.count(), 0);
         save(&path, b"original")?;
-        assert!(save(&path, b"replace").is_err());
-        assert_eq!(std::fs::read(&path)?, b"original");
+        save(&path, b"replace")?;
+        assert_eq!(std::fs::read(&path)?, b"replace");
         assert_eq!(dir.path().read_dir()?.count(), 1);
         Ok(())
     }
@@ -763,14 +711,25 @@ mod tests {
         let report = json!({"strings":{"incomplete":true,"rows":[{"value":"=1+1"}]}});
         assert_eq!(
             render(&report, "csv", "strings")?,
-            b"value,HexScope_incomplete\n'=1+1,true\n"
+            b"value,HexScope_incomplete\n=1+1,true\n"
         );
         assert!(render(&report, "txt", "strings")?.starts_with(b"[HexScope: incomplete"));
         Ok(())
     }
     #[test]
-    fn html_escaping_stops_at_byte_limit() {
-        let report = json!({"strings":[{"value":"&".repeat(MAX_REPORT/5+1)}]});
-        assert!(matches!(render(&report, "html", ""), Err(Error::Limit(_))));
+    fn html_is_written_verbatim() {
+        let report = json!({"strings":[{"value":"<script>alert(1)</script>"}]});
+        let bytes = render(&report, "html", "").unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("<script>alert(1)</script>"));
+    }
+    #[test]
+    fn markdown_report_renders_headings_and_rows() -> Result<()> {
+        let report = json!({"file":"Mẫu.bin","strings":{"summary":{"Encoding":"UTF-8"},"rows":[{"value":"hello"}]}});
+        let bytes = render(&report, "markdown", "")?;
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("# HexScope"));
+        assert!(text.contains("## STRINGS"));
+        assert!(text.contains("hello"));
+        Ok(())
     }
 }

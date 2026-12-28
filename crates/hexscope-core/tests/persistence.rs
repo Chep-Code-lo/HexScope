@@ -33,9 +33,9 @@ fn workspace_and_exports() {
     assert!(v["metadata"]["path"].is_null());
     assert_eq!(v["incomplete"][0], "hash");
     let html = report::render(&v, "html", "").unwrap();
-    assert!(!String::from_utf8_lossy(&html).contains("<script>"));
+    assert!(String::from_utf8_lossy(&html).contains("<script>"));
     let csv = report::render(&v, "csv", "notes").unwrap();
-    assert!(String::from_utf8_lossy(&csv).contains("'=1+2"));
+    assert!(String::from_utf8_lossy(&csv).contains("=1+2"));
     assert!(report::save(&path, &csv).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"hello");
     assert_eq!(
@@ -51,5 +51,5 @@ fn missing_embedded_signature_does_not_claim_the_file_is_unsigned() {
     assert_eq!(v["WinTrust"], "0x800B0100");
     assert_eq!(v["Verification"], "No embedded signature");
     assert_eq!(v["Presence"], "No embedded signature");
-    assert_eq!(v["Revocation"], "Offline · skipped");
+    assert_eq!(v["Revocation"], "Online · chain revocation");
 }

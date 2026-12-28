@@ -19,7 +19,7 @@ sha2 = "0.10"
 memchr = "2"
 capstone = { version = "0.14", default-features = false, features = ["std","full","arch_x86","arch_arm","arch_arm64"] }
 yara-x-parser = "1.25"
-yara-x = { version = "1.25", default-features = false, features = ["constant-folding","exact-atoms","fast-regexp","generate-proto-code","math-module","string-module","elf-module","pe-module"] }
+yara-x = { version = "1.25", default-features = false, features = ["constant-folding","exact-atoms","fast-regexp","generate-proto-code","math-module","string-module","elf-module","pe-module","hash-module","time-module","lnk-module","dotnet-module","console-module","cuckoo-module"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 pdf-writer = "0.16"
 ttf-parser = "0.25"
@@ -28,4 +28,4 @@ tempfile = "3"
 time = { version = "0.3", features = ["formatting"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security_WinTrust","Win32_Security_Cryptography","Win32_Security_Cryptography_Catalog","Win32_Security_Cryptography_Sip"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security_WinTrust","Win32_Security_Cryptography","Win32_Security_Cryptography_Catalog","Win32_Security_Cryptography_Sip","Win32_System_LibraryLoader","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp","Win32_Networking_WinHttp"] }

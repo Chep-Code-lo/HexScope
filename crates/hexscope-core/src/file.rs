@@ -9,15 +9,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
-pub const MAX_READ: usize = 1024 * 1024;
+pub const MAX_READ: usize = usize::MAX;
 pub trait Source: Sync {
     fn size(&self) -> u64;
     fn fill(&self, offset: u64, out: &mut [u8]) -> Result<()>;
     fn check(&self) -> Result<()>;
     fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>> {
-        if length > MAX_READ {
-            return Err(Error::Limit("1 MiB per range".into()));
-        }
         if offset
             .checked_add(length as u64)
             .is_none_or(|n| n > self.size())

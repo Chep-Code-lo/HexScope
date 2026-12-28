@@ -30,6 +30,7 @@ export const defaults: Preferences = {
   recent: true,
   auto: false,
   learn: false,
+  redteam: true,
 };
 export const prefs = create<Preferences>(() => defaults);
 export const layout = create<Layout>(() => ({
@@ -169,6 +170,7 @@ export const globalViews = [
   "settings",
   "help",
   "about",
+  "redteam",
 ];
 export function go(screen: string) {
   const doc = current();

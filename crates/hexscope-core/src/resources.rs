@@ -7,20 +7,17 @@ pub fn parse(src: &dyn Source, sections: &[Value], base: u64) -> Result<Vec<Valu
     };
     let get = |v: &Value| crate::offset(v.as_str().unwrap_or_default());
     let start = get(&s["offset"])?;
-    let n = get(&s["size"])?.min(1024 * 1024) as usize;
+    let n = get(&s["size"])? as usize;
     let bytes = src.read(start, n)?;
     let mut out = vec![];
     let mut stack = vec![(0usize, String::new(), 0)];
     let mut visited = HashSet::new();
     while let Some((pos, path, depth)) = stack.pop() {
-        if depth > 4 || !visited.insert(pos) {
+        if !visited.insert(pos) {
             return Err(Error::InvalidFormat("Resource tree".into()));
         }
         let counts = u32le(&bytes, pos + 12)?;
         let count = (counts & 65535) + (counts >> 16);
-        if count as usize + stack.len() + visited.len() + out.len() > 2048 {
-            return Err(Error::Limit("resource tree".into()));
-        }
         for i in 0..count as usize {
             let p = pos + 16 + i * 8;
             let id = u32le(&bytes, p)?;
@@ -28,9 +25,7 @@ pub fn parse(src: &dyn Source, sections: &[Value], base: u64) -> Result<Vec<Valu
             let label = if id >> 31 != 0 {
                 let i = (id & 0x7fffffff) as usize;
                 let n = u32le(&bytes, i)? as u16 as usize;
-                let raw = bytes
-                    .get(i + 2..i + 2 + 2 * n.min(128))
-                    .ok_or(Error::InvalidRange)?;
+                let raw = bytes.get(i + 2..i + 2 + 2 * n).ok_or(Error::InvalidRange)?;
                 String::from_utf16_lossy(
                     &raw.as_chunks::<2>()
                         .0
@@ -73,7 +68,7 @@ pub fn parse(src: &dyn Source, sections: &[Value], base: u64) -> Result<Vec<Valu
                 get(&sec["offset"]).ok()?.checked_add(delta)
             });
             let mut preview = String::new();
-            if let Some(o) = offset.filter(|_| out.len() < 128) {
+            if let Some(o) = offset {
                 let data = src.read(o, size.min(512) as usize)?;
                 preview = if name.starts_with("Manifest") {
                     String::from_utf8_lossy(&data).into_owned()
@@ -91,7 +86,7 @@ pub fn parse(src: &dyn Source, sections: &[Value], base: u64) -> Result<Vec<Valu
                     crate::file::hex(&data[..data.len().min(32)])
                 }
             }
-            out.push(json!({"name":name,"offset":offset.map(|o|o.to_string()),"size":size.to_string(),"preview":preview}))
+            out.push(json!({"name":name,"offset":offset.map(|o|o.to_string()),"size":size.to_string(),"preview":preview,"depth":depth.to_string()}))
         }
     }
     Ok(out)

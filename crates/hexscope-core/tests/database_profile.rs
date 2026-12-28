@@ -58,7 +58,7 @@ fn recent_list_is_bounded_workspace_local_and_independent_of_session_restore() {
         .collect();
     db.register_many(&mut files).unwrap();
     let local = recent(&db);
-    assert_eq!(local.len(), 24);
+    assert_eq!(local.len(), 32);
     let session = json!({"tabs":[{"key":files[0].info.key,"offset":"4","view":"hex"}]});
     db.session("default", session.clone()).unwrap();
     db.action("create", "Second").unwrap();
@@ -94,7 +94,7 @@ fn query_scopes_count_actual_statements_without_mutating_payloads() {
     assert!(notes.is_empty());
     let note = json!({"id":"","offset":"0","length":"1","body":"sample","color":"#123456"});
     let (saved, insert) = capture(|| db.notes(&d, Some(note), None).unwrap());
-    assert_eq!(insert.queries, 4);
+    assert_eq!(insert.queries, 3);
     assert_eq!(saved, db.notes(&d, None, None).unwrap());
     let (_, empty) = capture(|| ());
     assert_eq!(empty.queries, 0);

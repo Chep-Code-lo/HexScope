@@ -109,17 +109,14 @@ pub fn strings(src: &dyn Source, c: &Control, opts: &Value, limit: usize) -> Res
     let enc = opts["encoding"].as_str().unwrap_or("ASCII");
     let case = opts["case"].as_bool().unwrap_or(false);
     let query = opts["text"].as_str().unwrap_or("");
-    if query.len() > 512 {
-        return Err(Error::InvalidRange);
-    }
-    let max = opts["max"].as_u64().unwrap_or(256).clamp(1, 4096) as usize;
+    let max = opts["max"].as_u64().unwrap_or(256).max(1) as usize;
     let wide = matches!(enc, "UTF-16 LE" | "UTF-16 BE");
     let mut x = Extractor {
         encoding: enc,
         wide,
-        min: opts["min"].as_u64().unwrap_or(4).clamp(1, 65536) as usize,
+        min: opts["min"].as_u64().unwrap_or(4) as usize,
         max,
-        limit: limit.min(4 * 1024 * 1024 / (max * 4)),
+        limit,
         query: if case {
             query.into()
         } else {

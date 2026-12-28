@@ -56,11 +56,11 @@ pub struct Output {
 }
 impl Output {
     pub fn page(&self, skip: usize, take: usize) -> Result<Value> {
-        if take > 512 || skip > self.rows.len() {
+        if skip > self.rows.len() {
             return Err(Error::InvalidRange);
         }
         Ok(
-            json!({"summary":self.summary,"rows":&self.rows[skip..(skip+take).min(self.rows.len())],"incomplete":self.incomplete,"histogram":self.histogram,"total":self.rows.len()}),
+            json!({"summary":self.summary,"rows":&self.rows[skip..skip.saturating_add(take).min(self.rows.len())],"incomplete":self.incomplete,"histogram":self.histogram,"total":self.rows.len()}),
         )
     }
 }
@@ -84,12 +84,7 @@ impl Drop for Slot {
     }
 }
 fn worker_count(n: usize) -> usize {
-    n.clamp(
-        1,
-        std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(8),
-    )
+    n.max(1)
 }
 fn pool(n: usize) -> Result<rayon::ThreadPool> {
     rayon::ThreadPoolBuilder::new()
@@ -132,11 +127,8 @@ impl Jobs {
         other: Option<String>,
         work: impl FnOnce(&Control) -> Result<Output> + Send + 'static,
     ) -> Result<Job> {
-        let occupied = self.pending.fetch_add(1, Ordering::AcqRel);
+        let _occupied = self.pending.fetch_add(1, Ordering::AcqRel);
         let slot = Slot(self.pending.clone());
-        if occupied >= 32 {
-            return Err(Error::Limit("32 active or queued jobs".into()));
-        }
         let job = Job {
             other,
             id: id(),
@@ -161,9 +153,6 @@ impl Jobs {
                 .next();
             if let Some((_, previous)) = &replaced {
                 previous.control.cancel();
-            }
-            if map.len() >= 64 {
-                return Err(Error::Limit("64 retained jobs".into()));
             }
             map.insert(
                 id.clone(),

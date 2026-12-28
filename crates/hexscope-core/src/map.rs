@@ -30,7 +30,7 @@ pub fn regions(d: &dyn Source, meta: &Value, sections: &[Value]) -> Result<Vec<V
                 .push(json!({"name":"Headers","kind":"header","offset":"0","size":n.to_string()}))
         }
     }
-    let mut remaining = 1024 * 1024u64;
+    let mut remaining = u64::MAX;
     for s in sections {
         let Some(raw) = s["offset"].as_str() else {
             continue;
@@ -39,9 +39,9 @@ pub fn regions(d: &dyn Source, meta: &Value, sections: &[Value]) -> Result<Vec<V
         let size = offset(s["size"].as_str().unwrap_or_default())?;
         let vs = offset(s["virtualSize"].as_str().unwrap_or_default())?;
         let mut visible = size;
-        if pe && vs > 0 && vs < size && size - vs <= remaining && size - vs <= 65536 {
+        if pe && vs > 0 && vs < size && size - vs <= remaining {
             let n = size - vs;
-            remaining -= n;
+            remaining = remaining.saturating_sub(n);
             let at = start.checked_add(vs).ok_or(crate::Error::InvalidRange)?;
             if d.read(at, n as usize)?.iter().all(|b| *b == 0) {
                 visible = vs;

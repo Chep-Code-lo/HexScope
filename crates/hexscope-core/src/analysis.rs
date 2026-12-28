@@ -12,9 +12,6 @@ pub fn search(
     hex: bool,
     limit: usize,
 ) -> Result<Output> {
-    if text.len() > 8192 {
-        return Err(Error::Limit("8192 characters".into()));
-    }
     let bytes = if hex {
         let s = text.split_whitespace().collect::<String>();
         if !s.is_ascii() || !s.len().is_multiple_of(2) {

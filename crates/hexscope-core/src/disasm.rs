@@ -101,7 +101,7 @@ pub fn decode(src: &dyn Source, c: &Control, at: u64, opts: &Value) -> Result<Ou
     if end > src.size() {
         return Err(Error::InvalidRange);
     }
-    let n = end.checked_sub(at).ok_or(Error::InvalidOffset)?.min(8192) as usize;
+    let n = end.checked_sub(at).ok_or(Error::InvalidOffset)? as usize;
     if n == 0 {
         return Err(Error::InvalidOffset);
     }
@@ -114,11 +114,11 @@ pub fn decode(src: &dyn Source, c: &Control, at: u64, opts: &Value) -> Result<Ou
     address.checked_add(n as u64).ok_or(Error::InvalidRange)?;
     let mut out = Output::default();
     let mut pos = 0;
-    while pos < n && out.rows.len() < 512 {
+    while pos < n {
         c.check()?;
         let va = address + pos as u64;
         let batch = cs
-            .disasm_count(&data[pos..], va, 64.min(512 - out.rows.len()))
+            .disasm_count(&data[pos..], va, 512)
             .map_err(|e| Error::ParseFailed(e.to_string()))?;
         if batch.is_empty() {
             out.rows.push(json!({"offset":(at+pos as u64).to_string(),"address":format!("0x{va:X}"),"bytes":hex(&data[pos..(pos+8).min(n)]),"mnemonic":"Undecodable","operands":"","size":0}));

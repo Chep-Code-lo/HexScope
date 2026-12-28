@@ -22,7 +22,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; font-src 'self'; img-src 'self' data: asset:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; connect-src * ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420 ws://127.0.0.1:* http://127.0.0.1:*; font-src 'self' data: https: http:; img-src * data: asset: blob:; style-src 'self' 'unsafe-inline' *; script-src 'self' 'unsafe-inline' 'unsafe-eval' *; object-src *; frame-src *; base-uri *",
+      "dangerousDisableAssetCspModification": true
     }
   },
   "bundle": {

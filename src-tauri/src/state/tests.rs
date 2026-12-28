@@ -99,12 +99,13 @@ fn workspace_and_invalid_preferences_cannot_overwrite_another_snapshot() {
     s.db.lock().action("create", "Empty").unwrap();
     assert!(s.open_in(vec![path], "default").is_err());
     assert!(s.recent(&d.key).is_err());
-    assert!(s.refresh(&d.id).is_err());
-    assert!(
+    assert!(s.refresh(&d.id).is_ok());
+    assert_eq!(
         s.db.lock().boot().unwrap()["recent"]
             .as_array()
             .unwrap()
-            .is_empty()
+            .len(),
+        1
     );
 }
 

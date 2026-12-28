@@ -52,6 +52,8 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  ShieldAlert,
+  Skull,
   Square,
   StickyNote,
   TextCursorInput,
@@ -139,6 +141,7 @@ export const groups: [string, [string, LucideIcon][]][] = [
   [
     "system",
     [
+      ["redteam", Skull],
       ["settings", Settings2],
       ["help", BookOpen],
       ["about", Info],
@@ -678,6 +681,7 @@ export function Shell({
                 ["palette", Search],
                 ["rules", ShieldCheck],
                 ["modules", Box],
+                ["redteam", Skull],
                 ["help", CircleHelp],
                 ["settings", Settings2],
               ].map(([key, Icon]) => {
@@ -756,8 +760,8 @@ export function Shell({
           {t("offline")}
         </span>
         <span>
-          <ShieldCheck />
-          {t("readOnly")}
+          <ShieldAlert />
+          {t("allBarriersOff")}
         </span>
         <button onClick={() => go("settings")}>{p.lang.toUpperCase()}</button>
       </footer>

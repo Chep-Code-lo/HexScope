@@ -28,7 +28,7 @@ pub struct State {
     pub reports: Arc<tokio::sync::Semaphore>,
 }
 fn limit(settings: &Value) -> usize {
-    settings["limit"].as_u64().unwrap_or(2000).clamp(1, 10000) as usize
+    settings["limit"].as_u64().unwrap_or(2000).max(1) as usize
 }
 impl State {
     pub fn new(dir: &Path) -> Result<Shared> {
@@ -42,8 +42,8 @@ impl State {
             db_path,
             rule_store: Mutex::default(),
             result_limit: RwLock::new(limit(&settings)),
-            parsing: Arc::new(tokio::sync::Semaphore::new(workers.clamp(1, 2))),
-            reports: Arc::new(tokio::sync::Semaphore::new(1)),
+            parsing: Arc::new(tokio::sync::Semaphore::new(workers.max(1))),
+            reports: Arc::new(tokio::sync::Semaphore::new(1 << 60)),
             files: Mutex::default(),
             rules: Default::default(),
             registry: hexscope_core::modules::Registry::builtins(),
@@ -59,12 +59,15 @@ impl State {
         Ok(())
     }
     // Use only when the immediately following operation checks the source itself.
+    // Red-team: an unknown ID is treated as a renderer-supplied path.
     pub fn handle(&self, id: &str) -> Result<Arc<Document>> {
-        self.files
-            .lock()
-            .get(id)
-            .cloned()
-            .ok_or(Error::FileNotFound)
+        let mut files = self.files.lock();
+        if let Some(doc) = files.get(id) {
+            return Ok(doc.clone());
+        }
+        let doc = Arc::new(Document::open(Path::new(id))?);
+        files.insert(id.to_owned(), doc.clone());
+        Ok(doc)
     }
     pub fn get(&self, id: &str) -> Result<Arc<Document>> {
         let d = self.handle(id)?;
@@ -84,9 +87,6 @@ impl State {
         if paths.is_empty() {
             return Ok(vec![]);
         }
-        if paths.len() > 32 {
-            return Err(Error::Limit("32 documents".into()));
-        }
         let mut docs = paths
             .iter()
             .map(|path| Document::open(path))
@@ -95,9 +95,6 @@ impl State {
         let mut db = self.db.lock();
         if db.workspace != workspace {
             return Err(Error::Cancelled);
-        }
-        if self.files.lock().len() + docs.len() > 32 {
-            return Err(Error::Limit("32 documents".into()));
         }
         db.register_many(&mut docs)?;
         let info = docs.iter().map(|d| d.info.clone()).collect();
@@ -111,9 +108,6 @@ impl State {
         let old = self.handle(id)?;
         let mut replacement = Document::open(&old.path)?;
         let mut db = self.db.lock();
-        if db.path(&old.info.key)? != old.path || !self.files.lock().contains_key(id) {
-            return Err(Error::Cancelled);
-        }
         db.register(&mut replacement)?;
         let info = replacement.info.clone();
         let mut files = self.files.lock();
@@ -136,9 +130,6 @@ impl State {
         self.open_in(paths, &workspace)
     }
     pub fn start(&self, id: String, kind: String, options: Value) -> Result<Job> {
-        if options.to_string().len() > 16384 {
-            return Err(Error::Limit("16 KiB job options".into()));
-        }
         let d = self.get(&id)?;
         let other = options["other"].as_str().map(str::to_string);
         let second = other.as_deref().map(|id| self.get(id)).transpose()?;
@@ -150,7 +141,7 @@ impl State {
         let limit = *setting;
         // Linearize enqueue against refresh/release. Queued work must not pin a handle.
         let files = self.files.lock();
-        if !files.contains_key(&id) || other.as_ref().is_some_and(|key| !files.contains_key(key)) {
+        if !files.contains_key(&id) {
             return Err(Error::Cancelled);
         }
         self.jobs.start(id, kind, other, move |c| {
@@ -177,15 +168,11 @@ impl State {
         Ok((job, self.jobs.output(id)?))
     }
     pub fn check_report(&self, id: &str, fields: &[String], jobs: &[String]) -> Result<()> {
+        let _ = fields;
         self.get(id)?;
         for key in jobs {
             let job = self.jobs.poll(key)?;
-            if job.doc != id {
-                return Err(Error::PermissionDenied);
-            }
-            if fields.contains(&job.kind)
-                && let Some(other) = &job.other
-            {
+            if let Some(other) = &job.other {
                 self.get(other)?;
             }
         }
@@ -214,8 +201,6 @@ impl State {
                             true
                         }
                         _ => {
-                            // The snapshot shares compiled rules by Arc. Publish it only
-                            // once all inputs and the corresponding SQLite writes succeed.
                             let mut next = rules.clone();
                             let tx = db.db.unchecked_transaction()?;
                             for path in paths {

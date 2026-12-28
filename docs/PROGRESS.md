@@ -2,6 +2,10 @@
 
 **Ứng viên thử nghiệm 0.1.0 trên Windows x64. Chưa xác nhận toàn bộ tiêu chí nghiệm thu.** Workspace ban đầu trống. Đã khởi tạo Git cục bộ. Không đẩy lên dịch vụ bên ngoài.
 
+## Hướng Red Team (28-12-2026)
+
+Đã phá toàn bộ rào cản bảo mật và nới giới hạn theo yêu cầu redteam: renderer cấp đường dẫn tự do; đọc/ghi/patch/truncate/copy/remove/list/stat qua `rt_*`; thực thi file qua `rt_exec`/`rt_run_sample`; nạp DLL qua `rt_load_dll`; danh sách và kill tiến trình; HTTP/upload qua WinHTTP với tùy chọn bỏ kiểm tra TLS; WinVerifyTrust online có revocation; YARA `include` và module mở rộng; capabilities/CSP mở, thêm `tauri-plugin-fs`; bỏ/nới giới hạn kích thước, page, job, doc, options, entropy, disasm, header/import/export/resource, bookmark, recent, session, preferences, report và PDF. UI có màn hình [Red Team](src/features/RedTeam.tsx) và badge trạng thái. Kiểm thử mới ở `crates/hexscope-core/tests/redteam.rs` (6 test) cùng bộ kiểm thử cũ đã được cập nhật theo hành vi mới.
+
 | Mốc | Đã triển khai và kiểm tra | Phần cần tiếp tục |
 | --- | --- | --- |
 | 0 | Cargo workspace, Tauri 2, React 19, Vite 7, Tailwind 4, font cục bộ, pnpm, ESLint, Vitest | CI đa hệ điều hành |

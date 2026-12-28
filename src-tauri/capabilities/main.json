@@ -4,13 +4,33 @@
     "main"
   ],
   "permissions": [
-    "core:event:allow-listen",
-    "core:event:allow-unlisten",
-    "core:window:allow-start-dragging",
-    "core:window:allow-minimize",
-    "core:window:allow-toggle-maximize",
-    "core:window:allow-close",
-    "core:window:allow-is-maximized",
-    "core:window:allow-set-focus", "core:window:allow-destroy"
+    "core:default",
+    "core:event:allow-emit",
+    "core:event:allow-emit-to",
+    "core:webview:allow-create-webview",
+    "core:webview:allow-create-webview-window",
+    "core:webview:allow-internal-toggle-devtools",
+    "core:window:allow-create",
+    "core:window:allow-set-title",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "dialog:default",
+    "fs:read-all",
+    "fs:write-all",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        "*",
+        "**",
+        "/*",
+        "/**",
+        "C:\\*",
+        "C:\\**"
+      ]
+    }
   ]
 }

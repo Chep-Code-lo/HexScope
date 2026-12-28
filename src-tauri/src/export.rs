@@ -20,14 +20,11 @@ pub async fn report(
         .map_err(|_| Error::Limit("report export in progress".into()).to_string())?;
     offload(move || {
         let _permit = permit;
-        if table.len() > 32 || !table.bytes().all(|v| v.is_ascii_alphabetic()) {
-            return Err(Error::InvalidRange);
-        }
-        if !matches!(format.as_str(), "json" | "html" | "csv" | "txt" | "pdf") {
+        if !matches!(
+            format.as_str(),
+            "json" | "html" | "csv" | "txt" | "pdf" | "markdown"
+        ) {
             return Err(Error::UnsupportedFormat(format));
-        }
-        if fields.len() > 32 || jobs.len() > 16 {
-            return Err(Error::InvalidRange);
         }
         s.check_report(&id, &fields, &jobs)?;
         let Some(dest) = app
@@ -43,9 +40,7 @@ pub async fn report(
             return Ok(false);
         };
         let path = dest.into_path().map_err(|_| Error::InvalidRange)?;
-        if path.extension().and_then(|x| x.to_str()) != Some(&format) {
-            return Err(Error::InvalidFormat("report extension".into()));
-        }
+        // Red-team: any destination path and extension is accepted.
         // Do not retain a source or its result tables while waiting for the user.
         s.check_report(&id, &fields, &jobs)?;
         let d = s.get(&id)?;

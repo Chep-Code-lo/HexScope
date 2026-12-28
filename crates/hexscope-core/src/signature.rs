@@ -25,11 +25,11 @@ pub fn verify(doc: &Document) -> Result<Value> {
     let mut data = WINTRUST_DATA {
         cbStruct: size_of::<WINTRUST_DATA>() as u32,
         dwUIChoice: WTD_UI_NONE,
-        fdwRevocationChecks: WTD_REVOKE_NONE,
+        fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
         dwUnionChoice: WTD_CHOICE_FILE,
         Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
         dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE,
+        dwProvFlags: WTD_REVOCATION_CHECK_CHAIN,
         ..Default::default()
     };
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
@@ -55,7 +55,7 @@ pub fn verify(doc: &Document) -> Result<Value> {
             "Verification": status,
             "Presence": if code == 0x800b0100 { NO_EMBEDDED } else { "Unknown" },
             "WinTrust": format!("0x{code:08X}"),
-            "Revocation": "Offline · skipped"
+            "Revocation": "Online · chain revocation"
         });
         if !data.hWVTStateData.is_null() {
             let prov = WTHelperProvDataFromStateData(data.hWVTStateData);

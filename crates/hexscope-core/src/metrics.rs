@@ -52,11 +52,12 @@ pub fn entropy(
     end: u64,
     block: usize,
 ) -> Result<Output> {
-    if start >= end || end > src.size() || ![256, 1024, 4096, 16384, 65536].contains(&block) {
+    let block = block.max(1);
+    if start >= end || end > src.size() {
         return Err(Error::InvalidRange);
     }
     let len = end - start;
-    let bins = len.div_ceil(block as u64).div_ceil(512);
+    let bins = len.div_ceil(block as u64).div_ceil(512).max(1);
     let mut at = start;
     let (mut total, mut low, mut high, mut sum, mut samples) = (0., 8f64, 0f64, 0., 0u64);
     let mut rows = vec![];

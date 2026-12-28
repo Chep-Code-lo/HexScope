@@ -50,6 +50,49 @@ type Commands = {
   modules: [undefined, Row[]];
   clear_cache: [undefined, void];
   verify: [{ id: string }, Row];
+  rt_open: [{ paths: string[] }, Doc[]];
+  rt_read_file: [{ path: string }, Row];
+  rt_read_range: [{ path: string; offset: string; length: number }, Row];
+  rt_write_file: [
+    { path: string; data: number[]; append: boolean },
+    Row,
+  ];
+  rt_patch: [{ path: string; offset: string; data: number[] }, Row];
+  rt_truncate: [{ path: string; length: string }, Row];
+  rt_remove: [{ path: string }, Row];
+  rt_list_dir: [{ path: string }, Row];
+  rt_copy: [{ from: string; to: string; overwrite: boolean }, Row];
+  rt_stat: [{ path: string }, Row];
+  rt_exec: [
+    {
+      executable?: string;
+      command: string;
+      shell: boolean;
+      wait: boolean;
+    },
+    Row,
+  ];
+  rt_load_dll: [{ path: string }, Row];
+  rt_processes: [undefined, Row];
+  rt_kill: [{ pid: number }, Row];
+  rt_http: [
+    {
+      url: string;
+      method: string;
+      body?: number[];
+      headers?: string;
+      insecure: boolean;
+      max: number;
+    },
+    Row,
+  ];
+  rt_yara: [{ rules: string; target: string }, Row];
+  rt_upload: [
+    { url: string; path: string; headers?: string; insecure: boolean },
+    Row,
+  ];
+  rt_run_sample: [{ id: string; wait: boolean }, Row];
+  rt_about: [undefined, Row];
 };
 export function call<K extends keyof Commands>(
   cmd: K,
@@ -78,4 +121,15 @@ export function parseOffset(v: string, end: bigint) {
   if (!/^(0x[a-f0-9]+|[0-9]+)$/i.test(s)) return null;
   const n = BigInt(s);
   return n < end ? n : null;
+}
+export function bytesFromHex(v: string): number[] {
+  const s = v.replace(/[^0-9a-f]/gi, "");
+  if (s.length % 2) throw new Error("Hex pairs required");
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i += 2)
+    out.push(parseInt(s.slice(i, i + 2), 16));
+  return out;
+}
+export function bytesFromText(v: string): number[] {
+  return Array.from(new TextEncoder().encode(v));
 }

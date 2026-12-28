@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 hexscope-core = { path = "../crates/hexscope-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
 serde_json.workspace = true
 parking_lot.workspace = true
 tokio = { version = "1", features = ["sync", "rt"] }

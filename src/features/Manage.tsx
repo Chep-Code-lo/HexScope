@@ -504,6 +504,7 @@ export function Settings() {
         {check("restore", "restoreSession")}
         {check("recent", "recent")}
         {check("learn", "learn")}
+        {check("redteam", "redteam")}
         <h3>{t("appearance")}</h3>
         {choice(
           "font",

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod commands;
 mod export;
+mod redteam;
 mod state;
 mod timing;
 use commands::*;
@@ -11,6 +12,7 @@ fn main() -> tauri::Result<()> {
         .init();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             #[cfg(debug_assertions)]
@@ -69,7 +71,26 @@ fn main() -> tauri::Result<()> {
             verify,
             modules,
             rules,
-            export::report
+            export::report,
+            redteam::rt_open,
+            redteam::rt_read_file,
+            redteam::rt_read_range,
+            redteam::rt_write_file,
+            redteam::rt_patch,
+            redteam::rt_truncate,
+            redteam::rt_remove,
+            redteam::rt_list_dir,
+            redteam::rt_copy,
+            redteam::rt_stat,
+            redteam::rt_exec,
+            redteam::rt_load_dll,
+            redteam::rt_processes,
+            redteam::rt_kill,
+            redteam::rt_http,
+            redteam::rt_yara,
+            redteam::rt_upload,
+            redteam::rt_run_sample,
+            redteam::rt_about
         ])
         .run(tauri::generate_context!())
 }

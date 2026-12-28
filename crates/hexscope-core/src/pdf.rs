@@ -57,17 +57,14 @@ pub fn render(
                     )));
                 }
                 width += 1;
-                if lines.len() > LINES * 400 {
-                    return Err(Error::Limit("400 PDF pages".into()));
-                }
             }
             lines.push((false, part));
         }
         Ok(())
     })?;
     let count = lines.len().div_ceil(LINES);
-    if count == 0 || count > 400 {
-        return Err(Error::Limit("1–400 PDF pages".into()));
+    if count == 0 {
+        return Err(Error::Limit("PDF pages".into()));
     }
     let mut pdf = Pdf::new();
     let r = Ref::new;

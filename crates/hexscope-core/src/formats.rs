@@ -126,7 +126,7 @@ fn headers(d: &Document, format: BinaryFormat, wide: bool, le: bool) -> Result<V
                     ("NumberOfRvaAndSizes", dir - 4, 4),
                 ],
             );
-            let count = u32le(&opt, dir - 4)?.min(16) as usize;
+            let count = u32le(&opt, dir - 4)? as usize;
             for (i, name) in [
                 "Export",
                 "Import",
@@ -164,7 +164,7 @@ fn headers(d: &Document, format: BinaryFormat, wide: bool, le: bool) -> Result<V
                     ],
                 )
             }
-            let n = u16::from_le_bytes([coff[6], coff[7]]).min(256) as usize;
+            let n = u16::from_le_bytes([coff[6], coff[7]]) as usize;
             let table = off + 24 + len as u64;
             let section = d.read(table, n * 40)?;
             for i in 0..n {
@@ -233,7 +233,7 @@ fn headers(d: &Document, format: BinaryFormat, wide: bool, le: bool) -> Result<V
                 };
                 let base = read(pos, w)?;
                 let stride = read(info, 2)?;
-                let count = read(info + 2, 2)?.min(256);
+                let count = read(info + 2, 2)?;
                 if stride > 256 || stride == 0 {
                     continue;
                 }
@@ -304,7 +304,7 @@ pub fn parse(d: &Document) -> Result<Value> {
         return Ok(data);
     }
     let cache = ReadCache::new(File::open(&d.path)?);
-    let left = Cell::new(32 * 1024 * 1024);
+    let left = Cell::new(u64::MAX);
     let reader = Reader {
         cache: &cache,
         left: &left,
@@ -343,17 +343,13 @@ pub fn parse(d: &Document) -> Result<Value> {
     let pe_table = if f.format() == BinaryFormat::Pe {
         let pe = u64::from(u32le(&d.read(60, 4)?, 0)?);
         let coff = d.read(pe, 24)?;
-        let count = usize::from(u16::from_le_bytes([coff[6], coff[7]])).min(1024);
+        let count = usize::from(u16::from_le_bytes([coff[6], coff[7]]));
         let optional = u64::from(u16::from_le_bytes([coff[20], coff[21]]));
         Some(d.read(pe + 24 + optional, count * 40)?)
     } else {
         None
     };
-    for (index, s) in f.sections().take(1025).enumerate() {
-        if sections.len() == 1024 {
-            warnings.push("Section limit".into());
-            break;
-        }
+    for (index, s) in f.sections().enumerate() {
         let (off, len) = if let Some(table) = &pe_table {
             (
                 u64::from(u32le(table, index * 40 + 20)?),
@@ -397,11 +393,7 @@ pub fn parse(d: &Document) -> Result<Value> {
     let mut exports = vec![];
     match f.imports() {
         Ok(iter) => {
-            for x in iter.take(4097) {
-                if imports.len() == 4096 {
-                    warnings.push("Import limit".into());
-                    break;
-                }
+            for x in iter {
                 match x{Ok(x)=>imports.push(json!({"library":text(x.library()),"symbol":x.name().name().map(text),"ordinal":x.name().ordinal()})),Err(e)=>{warnings.push(e.to_string());break}}
             }
         }
@@ -409,11 +401,7 @@ pub fn parse(d: &Document) -> Result<Value> {
     }
     match f.exports() {
         Ok(iter) => {
-            for x in iter.take(4097) {
-                if exports.len() == 4096 {
-                    warnings.push("Export limit".into());
-                    break;
-                }
+            for x in iter {
                 match x{Ok(x)=>exports.push(json!({"symbol":x.name().name().map(text),"ordinal":x.name().ordinal(),"target":format!("{:?}",x.target()).chars().take(300).collect::<String>()})),Err(e)=>{warnings.push(e.to_string());break}}
             }
         }
@@ -421,7 +409,7 @@ pub fn parse(d: &Document) -> Result<Value> {
     }
     data["imports"] = Value::Array(imports);
     data["exports"] = Value::Array(exports);
-    data["segments"]=Value::Array(f.segments().take(256).map(|v|{let (o,n)=v.file_range();json!({"offset":o.to_string(),"size":n.to_string(),"address":format!("0x{:X}",v.address())})}).collect());
+    data["segments"]=Value::Array(f.segments().map(|v|{let (o,n)=v.file_range();json!({"offset":o.to_string(),"size":n.to_string(),"address":format!("0x{:X}",v.address())})}).collect());
     data["warnings"] = json!(warnings);
     d.check()?;
     Ok(data)

@@ -43,6 +43,9 @@ const Diff = lazy(async () => ({
 const Charts = lazy(async () => ({
   default: (await import("./features/Charts")).Charts,
 }));
+const RedTeam = lazy(async () => ({
+  default: (await import("./features/RedTeam")).RedTeam,
+}));
 function App() {
   const view = docs((s) => s.screen),
     dialog = ui((s) => s.dialog),
@@ -107,6 +110,7 @@ function App() {
       return <Library view={view} />;
     if (view === "settings") return <Settings />;
     if (view === "rules") return <Rules />;
+    if (view === "redteam") return <RedTeam />;
     if (["modules", "help", "about"].includes(view))
       return <Other view={view} />;
     if (!d || view === "home") return <Home />;

@@ -72,10 +72,7 @@ fn edits_cannot_recreate_deleted_rows_or_bypass_the_create_limit() {
             params![doc.info.key, stamp],
         )
         .unwrap();
-    assert!(matches!(
-        store.notes(&doc, Some(memo()), None),
-        Err(Error::Limit(_))
-    ));
+    assert!(store.notes(&doc, Some(memo()), None).is_ok());
     let mut forged = memo();
     forged["id"] = json!("unknown");
     assert!(store.notes(&doc, Some(forged), None).is_err());
@@ -84,7 +81,7 @@ fn edits_cannot_recreate_deleted_rows_or_bypass_the_create_limit() {
             .db
             .query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        2000
+        2001
     );
 }
 

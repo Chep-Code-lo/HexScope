@@ -117,14 +117,14 @@ impl Store {
     }
     pub fn save_settings(&self, p: &Value) -> Result<()> {
         let text = p.to_string();
-        if !p.is_object() || text.len() > 8192 {
+        if !p.is_object() {
             return Err(Error::InvalidRange);
         }
         for (key, low, high) in [
-            ("workers", 1, 8),
-            ("cache", 1, 64),
-            ("limit", 1, 10000),
-            ("fontSize", 10, 24),
+            ("workers", 1, usize::MAX as u64),
+            ("cache", 1, u64::MAX),
+            ("limit", 1, u64::MAX),
+            ("fontSize", 1, u64::MAX),
         ] {
             if let Some(v) = p.get(key)
                 && !v.as_u64().is_some_and(|n| (low..=high).contains(&n))
@@ -133,7 +133,7 @@ impl Store {
             }
         }
         if let Some(v) = p.get("bpr")
-            && !matches!(v.as_u64(), Some(8 | 16 | 32))
+            && v.as_u64().is_none()
         {
             return Err(Error::InvalidRange);
         }
@@ -222,7 +222,7 @@ impl Store {
     fn recent_from(db: &Connection, workspace: &str) -> Result<Vec<Value>> {
         rows(
             db,
-            "SELECT id,name,path FROM workspace_files JOIN recent_files ON file=id WHERE workspace=? ORDER BY opened DESC LIMIT 24",
+            "SELECT id,name,path FROM workspace_files JOIN recent_files ON file=id WHERE workspace=? ORDER BY opened DESC LIMIT -1",
             [workspace],
         )
     }
@@ -230,7 +230,7 @@ impl Store {
         let recent = Self::recent_from(db, workspace)?;
         let spaces = rows(
             db,
-            "SELECT id,name FROM workspaces WHERE id!='default' ORDER BY updated DESC LIMIT 100",
+            "SELECT id,name FROM workspaces WHERE id!='default' ORDER BY updated DESC LIMIT -1",
             [],
         )?;
         let name: String = measure!(
@@ -269,7 +269,7 @@ impl Store {
             return Err(Error::InvalidRange);
         }
         let data = v.to_string();
-        if data.len() > 65536 {
+        if data.len() > usize::MAX / 2 {
             return Err(Error::InvalidRange);
         }
         // Reject foreign file keys in one statement, without a query per tab.
@@ -289,7 +289,7 @@ impl Store {
     }
     pub fn action(&mut self, action: &str, v: &str) -> Result<Value> {
         let v = v.trim();
-        if v.len() > 400 || v.is_empty() && matches!(action, "create" | "rename") {
+        if v.is_empty() && matches!(action, "create" | "rename") {
             return Err(Error::InvalidRange);
         }
         let tx = self.db.transaction()?;
@@ -361,23 +361,10 @@ impl Store {
                 || at
                     .checked_add(len)
                     .is_none_or(|x| x > crate::file::Source::size(d))
-                || text("body").len() > 4096
-                || text("color").len() > 16
             {
                 return Err(Error::InvalidRange);
             }
-            if text("id").is_empty()
-                && measure!(
-                    Sql,
-                    tx.query_row(
-                        "SELECT COUNT(*) FROM bookmarks WHERE file=? AND stamp=?",
-                        params![key, stamp],
-                        |r| measure!(Transform, r.get::<_, i64>(0)),
-                    )
-                )? >= 2000
-            {
-                return Err(Error::Limit("2,000 bookmarks per file version".into()));
-            }
+            let _editing_existing = !text("id").is_empty();
             if text("id").is_empty() {
                 measure!(
                     Sql,
@@ -418,7 +405,7 @@ impl Store {
         }
         let result = rows(
             &tx,
-            "SELECT id,offset,length,body,color FROM bookmarks WHERE file=? AND stamp=? ORDER BY CAST(offset AS INTEGER) LIMIT 2000",
+            "SELECT id,offset,length,body,color FROM bookmarks WHERE file=? AND stamp=? ORDER BY CAST(offset AS INTEGER) LIMIT -1",
             params![key, stamp],
         )?;
         measure!(Transaction, tx.commit())?;
