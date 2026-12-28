@@ -56,7 +56,13 @@ impl From<serde_json::Error> for Error {
     }
 }
 pub fn offset(s: &str) -> Result<u64> {
-    s.parse().map_err(|_| Error::InvalidOffset)
+    let t = s.trim();
+    if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u64::from_str_radix(h, 16)
+    } else {
+        t.parse()
+    }
+    .map_err(|_| Error::InvalidOffset)
 }
 pub fn id() -> String {
     uuid::Uuid::new_v4().to_string()

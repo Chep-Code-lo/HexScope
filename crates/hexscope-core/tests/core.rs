@@ -21,6 +21,8 @@ fn bounds_and_inspection() {
     assert!(inspect(&d, 2, false).unwrap()["UInt16"].is_null());
     assert!(offset("-1").is_err());
     assert_eq!(offset("9007199254740993").unwrap(), 9007199254740993);
+    assert_eq!(offset("0x80").unwrap(), 128);
+    assert_eq!(offset("0Xff").unwrap(), 255);
     f.write_all(&[0]).unwrap();
     assert!(d.read(0, 1).is_err())
 }

@@ -37,13 +37,17 @@ Open files with <kbd>Ctrl</kbd> + <kbd>O</kbd> or drag them from Explorer. Use *
 
 ## Red Team workbench
 
-Open **Red Team** from the left rail (skull icon), the sidebar footer under **System**, or the command palette (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>, type `red`). The screen contains seven groups of controls. Every button runs one IPC command, shows a toast on success, and renders the JSON response under **Result** with a **Copy** button. Errors open the global error dialog.
+![Red Team screen with all seven control groups](docs/screenshots/redteam/redteam-overview.png)
+
+Open **Red Team** from the left rail (skull icon), the sidebar footer under **System**, or the command palette (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>, type `red`). The screen contains seven groups of controls. Every button runs one IPC command, shows a toast on success, and renders the JSON response under **Result** with a **Copy** button. Errors open the global error dialog. A full Vietnamese walkthrough with 16 screenshots is in [docs/REDTEAM_GUIDE.md](docs/REDTEAM_GUIDE.md).
 
 The **Red Team** preference in **Settings → General** is persisted, but the barriers are off unconditionally in this build.
 
 ### 1. Arbitrary paths and read-only inspection
 
 Available in the **Open arbitrary paths** card. The **Path** field accepts any absolute or relative path; no dialog, UUID or workspace key is required.
+
+![Stat and Read range on a system binary](docs/screenshots/redteam/redteam-stat-range.png)
 
 | Control | Input | IPC | What happens / output |
 | --- | --- | --- | --- |
@@ -61,6 +65,8 @@ Example: set **Path** to `C:\Windows\System32\notepad.exe`, click **Stat / SHA-2
 
 **Write file** card. All edits are immediate and irreversible.
 
+![Writing and patching a demo file](docs/screenshots/redteam/redteam-write-patch.png)
+
 | Control | Input | IPC | Details |
 | --- | --- | --- | --- |
 | **Path** | Path | | Target file. Parent directories are not created. |
@@ -71,6 +77,8 @@ Example: set **Path** to `C:\Windows\System32\notepad.exe`, click **Stat / SHA-2
 | **Patch bytes** (danger) | Path, **Offset**, payload | `rt_patch` | Opens the file read/write, seeks to `Offset`, overwrites bytes without truncating. Returns `path`, `offset`, `written`, `hex`. |
 | **Truncate** (danger) | Path, **Length** | `rt_truncate` | `set_len(Length)`. Shorter values cut bytes; longer values extend with zeros on Windows. Returns `path`, `length`. |
 
+![Deleting the truncated copy](docs/screenshots/redteam/redteam-delete.png)
+
 Examples:
 
 - Create a test file: **Path** `C:\temp\demo.bin`, **Data** `Hello`, **Hex** off, **Append** off, click **Write file**.
@@ -78,7 +86,11 @@ Examples:
 - Append: set **Data** `!`, **Append** on, click **Write file**.
 - Shrink to 3 bytes: **Length** `3`, click **Truncate**.
 
+![Truncating a copy](docs/screenshots/redteam/redteam-truncate.png)
+
 ### 3. Copy file
+
+![Copying demo.bin](docs/screenshots/redteam/redteam-copy.png)
 
 In the **Copy file** card:
 
@@ -89,6 +101,8 @@ In the **Copy file** card:
 | **Copy file** | | Returns `from`, `to`, `overwrite`. Parent directory of `To` must already exist. |
 
 ### 4. Execute, run the current sample, load a DLL
+
+![Executing a shell command](docs/screenshots/redteam/redteam-exec.png)
 
 In the **Execute** card:
 
@@ -109,7 +123,11 @@ Examples:
 - Run a sample: open `C:\temp\demo.exe` as a tab, set **Wait** as desired, click **Run current sample**.
 - Load a DLL: set **Path** to `C:\Windows\System32\kernel32.dll`, click **Load DLL**.
 
+![Loading kernel32.dll](docs/screenshots/redteam/redteam-loaddll.png)
+
 ### 5. Processes
+
+![Process list and kill control](docs/screenshots/redteam/redteam-processes.png)
 
 In the **List processes** card:
 
@@ -121,6 +139,8 @@ In the **List processes** card:
 Copy a PID from the process list into the **PID** field before killing; killing a critical process can crash Windows.
 
 ### 6. Network
+
+![HTTP GET against a local listener](docs/screenshots/redteam/redteam-http.png)
 
 In the **HTTP request** card:
 
@@ -141,7 +161,13 @@ Examples:
 - POST text: **Method** `POST`, **Data** `hello`, click **HTTP request**.
 - Exfiltrate a file to a local listener: run a listener on port 80 (`http://127.0.0.1/`) or 443 (`https://127.0.0.1/`), set **URL** to that address, set **Path** to `C:\temp\demo.bin`, click **Upload file**. The URL parser drops any explicit `:port` suffix and connects to the scheme default (80 for `http`, 443 for `https`).
 
+![Uploading demo.bin to the local listener](docs/screenshots/redteam/redteam-upload.png)
+
 ### 7. YARA with includes
+
+![YARA scan compiling an include file](docs/screenshots/redteam/redteam-yara.png)
+
+![Opening arbitrary paths through rt_open](docs/screenshots/redteam/redteam-open.png)
 
 In the **YARA scan (includes on)** card:
 
@@ -301,6 +327,10 @@ Sections: **General** (language English/Vietnamese, theme dark/light/system, **R
 
 ## Privacy and current limits
 
+![Settings with the Red Team flag](docs/screenshots/redteam/settings.png)
+
+![About screen](docs/screenshots/redteam/about.png)
+
 - **Red Team build:** arbitrary renderer paths, write/patch/truncate/delete/copy, execute, DLL load, shell, WinHTTP (including upload and TLS-ignore), process kill, YARA includes and relaxed report checks are all enabled. There is no telemetry, but `rt_http`/`rt_upload` can contact arbitrary URLs. Reports may contain full paths when **path** is selected.
 - **YARA-X**: file/coll/rule size limits removed, includes enabled, extra modules compiled. The regular job provider still runs one coherent buffer per file with a 15-second shared deadline; `rt_yara` runs synchronously without timeout.
 - **Capstone**: x86, x86-64, ARM, Thumb, ARM64; decoding no longer caps at 512 rows or 8 KiB per request. Computing entropy, disassembling and parsing are now unbounded in size, so very large inputs can consume large memory/time.
@@ -344,7 +374,8 @@ The default Windows build writes the executable to `target/release/hexscope.exe`
 
 ## Documentation
 
-- **Using HexScope** · [User guide](docs/USER_GUIDE.md) · [Supported formats](docs/SUPPORTED_FORMATS.md) · [Disassembler](docs/DISASSEMBLER.md) · [YARA-X](docs/YARA.md)
+- **Guides** · [Red Team usage guide (Vietnamese, with screenshots)](docs/REDTEAM_GUIDE.md) · [User guide](docs/USER_GUIDE.md)
+- **Using HexScope** · [Supported formats](docs/SUPPORTED_FORMATS.md) · [Disassembler](docs/DISASSEMBLER.md) · [YARA-X](docs/YARA.md)
 - **Engineering** · [Development](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [IPC](docs/IPC.md) · [Module registry](docs/MODULES.md) · [Security](docs/SECURITY.md)
 - **Project** · [Performance](docs/PERFORMANCE.md) · [Windows verification](docs/audit-phase2/RELEASE_VERIFICATION.md) · [Roadmap](docs/ROADMAP.md) · [Progress](docs/PROGRESS.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 

@@ -6,6 +6,10 @@
 
 Đã phá toàn bộ rào cản bảo mật và nới giới hạn theo yêu cầu redteam: renderer cấp đường dẫn tự do; đọc/ghi/patch/truncate/copy/remove/list/stat qua `rt_*`; thực thi file qua `rt_exec`/`rt_run_sample`; nạp DLL qua `rt_load_dll`; danh sách và kill tiến trình; HTTP/upload qua WinHTTP với tùy chọn bỏ kiểm tra TLS; WinVerifyTrust online có revocation; YARA `include` và module mở rộng; capabilities/CSP mở, thêm `tauri-plugin-fs`; bỏ/nới giới hạn kích thước, page, job, doc, options, entropy, disasm, header/import/export/resource, bookmark, recent, session, preferences, report và PDF. UI có màn hình [Red Team](src/features/RedTeam.tsx) và badge trạng thái. Kiểm thử mới ở `crates/hexscope-core/tests/redteam.rs` (6 test) cùng bộ kiểm thử cũ đã được cập nhật theo hành vi mới.
 
+### Ảnh và hướng dẫn sử dụng (28-12-2026)
+
+Đã chụp 16 ảnh thật từ WebView2 debug bằng `scripts/redteam-shots.mjs` cùng listener HTTP tạm `scripts/redteam-listener.mjs` trên cổng 80: `docs/screenshots/redteam/` gồm home, redteam-overview, stat-range, write-patch, truncate, delete, copy, exec, loaddll, processes, http, upload, yara (include thật với hai rule khớp), open, settings, about. `messages.json` rỗng, không lỗi JS. Đã soạn `docs/REDTEAM_GUIDE.md` (tiếng Việt, có mục lục, ảnh nhúng, ví dụ từng nút, bảng IPC, danh sách giới hạn đã bỏ, cách chụp lại) và thêm ảnh + liên kết vào `README.md`. Bộ xử lý offset nay chấp nhận cả thập phân và hex (`0x…`), có test ở `crates/hexscope-core/tests/core.rs`; báo cáo thêm định dạng `markdown`/`md` có test. Kiểm tra cuối: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` đều đạt.
+
 | Mốc | Đã triển khai và kiểm tra | Phần cần tiếp tục |
 | --- | --- | --- |
 | 0 | Cargo workspace, Tauri 2, React 19, Vite 7, Tailwind 4, font cục bộ, pnpm, ESLint, Vitest | CI đa hệ điều hành |
